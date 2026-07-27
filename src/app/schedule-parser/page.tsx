@@ -11,8 +11,10 @@ import { SCHEDULE_INPUT_PLACEHOLDER } from "@/lib/tools/schedule-parser/constant
 import type { Course } from "@/lib/tools/schedule-parser/types";
 import { ScheduleGrid } from "./_components/schedule-grid";
 import { ScheduleTable } from "./_components/schedule-table";
+import { CopyButton } from "@/components/shared/ui/copy-button";
 
 export default function ScheduleParserPage() {
+  const SCRIPT_CODE = `copy(Array.from(document.querySelector('table').querySelectorAll('tbody tr, thead tr')).map(row => Array.from(row.querySelectorAll('th, td')).map(cell => cell.innerText.replace(/\\n+/g, ' ').trim()).join('\\t')).join('\\n')); console.log("✅ Đã sao chép bảng đăng ký học phần!");`;
   const [rawText, setRawText] = useState("");
   const [courses, setCourses] = useState<Course[]>([]);
 
@@ -91,7 +93,16 @@ export default function ScheduleParserPage() {
                     >
                       Mở trang Đăng ký học phần (ĐKHP), bôi đen toàn bộ bảng kết
                       quả đăng ký (kể cả dòng tiêu đề) rồi copy-paste nguyên văn
-                      vào ô bên dưới. Không cần chỉnh sửa gì thêm.
+                      vào ô bên dưới. Không cần chỉnh sửa gì thêm. Nếu không thể
+                      chạy hãy copy đoạn mã này vào Console của trình duyệt (F12
+                      → Console) và nhấn Enter, sau đó thử lại
+                      <code className="block mt-1 p-2 bg-slate-800 text-slate-200 rounded text-[11px] font-mono whitespace-pre overflow-x-auto">
+                        {SCRIPT_CODE}
+                      </code>
+                      <CopyButton content={SCRIPT_CODE} />
+                      <span className="block mt-2">
+                        Nếu vẫn không được, hãy liên hệ tác giả để được hỗ trợ.
+                      </span>
                       <Tooltip.Arrow className="fill-slate-900" />
                     </Tooltip.Content>
                   </Tooltip.Portal>
