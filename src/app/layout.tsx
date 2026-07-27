@@ -17,7 +17,7 @@ const geistMono = Geist_Mono({
 export const metadata: Metadata = {
   title: "Easy DUT - Công cụ tiện ích",
   description:
-    "Bộ công cụ tiện ích dành cho sinh viên Đại học Duy Tân: chuyển đổi thời khóa biểu, và nhiều tiện ích khác.",
+    "Bộ công cụ tiện ích dành cho sinh viên trường Đại học Bách khoa Đà Nẵng",
 };
 
 export default function RootLayout({
