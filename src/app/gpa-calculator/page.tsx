@@ -842,6 +842,7 @@ export default function GpaCalculatorPage() {
             subjects={subjects}
             targetGpa={targetGpa}
             programTotalCredits={programTotalCredits}
+            hasDisciplineWarning={hasDisciplineWarning}
           />
         </TabsContent>
 

@@ -2,9 +2,12 @@ import type {
   CreditBreakdownItem,
   GpaSubject,
   GpaSummary,
+  GraduationScenarios,
   LetterGrade,
   RetakeAdviceResult,
   RetakeCandidate,
+  ScenarioResult,
+  ScenarioTargetRow,
   SemesterStat,
   TargetPrediction,
 } from "./types";
@@ -429,9 +432,23 @@ export function adviseRetakes(
     (s) => s.isProjected && s.included && s.credits > 0,
   ).length;
   const assumedScore4 = letterToScore4(assumedLetter);
+  // Môn F học lại là bắt buộc: không ăn quỹ 5% cải thiện, nhưng vẫn tính vào tổng
+  // số TC học lại để cảnh báo hạ bậc. Chỉ môn ĐÃ ĐẠT mới tiêu quỹ an toàn.
+  const priorImprovementCredits = subjects.reduce(
+    (sum, s) =>
+      sum +
+      (!s.isProjected &&
+      s.included &&
+      s.credits > 0 &&
+      s.isRetake &&
+      s.letter !== "F"
+        ? s.credits
+        : 0),
+    0,
+  );
   const remainingSafeBudget = Math.max(
     0,
-    Math.round((summary.maxRetakeCredits - summary.retakeCredits) * 100) / 100,
+    Math.round((summary.maxRetakeCredits - priorImprovementCredits) * 100) / 100,
   );
 
   // Chỉ xét các môn ĐÃ CÓ ĐIỂM (không gợi ý học lại môn đang học kỳ này)
@@ -639,6 +656,209 @@ export function adviseRetakes(
     requiredRemainingBefore,
     requiredRemainingAfter,
     summaryMessage,
+  };
+}
+
+const DEGREE_RANK: Record<string, number> = {
+  Kém: 0,
+  Yếu: 1,
+  "Trung bình": 2,
+  Khá: 3,
+  Giỏi: 4,
+  "Xuất sắc": 5,
+};
+
+function degreeRank(label: string): number {
+  return DEGREE_RANK[label] ?? -1;
+}
+
+/** Các mốc xếp loại tốt nghiệp cần mô phỏng kịch bản */
+const SCENARIO_TARGETS: readonly { label: string; gpa4: number }[] = [
+  { label: "Xuất sắc", gpa4: 3.6 },
+  { label: "Giỏi", gpa4: 3.2 },
+  { label: "Khá", gpa4: 2.5 },
+];
+
+/**
+ * Mô phỏng 2 kịch bản cho từng mốc xếp loại bằng tốt nghiệp:
+ * - `best`: kỳ này đạt mức giả định tối ưu + học cải thiện tối đa trong quỹ 5% +
+ *   toàn bộ tín chỉ còn lại đạt A (≥ 8.5/10) → xem trần GPA có thể đạt.
+ * - `safe`: kỳ này giữ nguyên điểm dự kiến + học cải thiện tối đa trong quỹ 5% +
+ *   phân bổ tín chỉ còn lại theo phân vùng DUT vừa đủ chạm mốc.
+ *
+ * Môn F không tiêu quỹ 5% (bắt buộc học lại) nhưng vẫn cộng vào tổng TC học lại
+ * để xét quy chế hạ bậc bằng.
+ */
+export function computeGraduationScenarios(
+  subjects: GpaSubject[],
+  programTotalCredits: number,
+  options?: {
+    hasDisciplineWarning?: boolean;
+    assumedRetakeLetter?: LetterGrade;
+  },
+): GraduationScenarios {
+  const programCredits = Math.max(1, programTotalCredits);
+  const assumedLetter = options?.assumedRetakeLetter ?? "A";
+  const assumedScore4 = letterToScore4(assumedLetter);
+  const hasDisciplineWarning = options?.hasDisciplineWarning ?? false;
+
+  const projectedSummary = calculateGpaSummary(subjects, {
+    programTotalCredits: programCredits,
+    includeProjected: true,
+  });
+
+  // Lấy tổ hợp học cải thiện cho lợi ích lớn nhất: mục tiêu 4.0 không thể đạt
+  // bằng học lại nên Knapsack sẽ chọn tổ hợp tăng điểm tối đa trong quỹ 5%.
+  const maxAdvice = adviseRetakes(subjects, 4.0, programCredits, assumedLetter);
+
+  const improvementGain = maxAdvice.recommended.reduce(
+    (sum, r) =>
+      r.subject.letter === "F"
+        ? sum
+        : sum + (r.assumedScore4 - r.currentScore4) * r.subject.credits,
+    0,
+  );
+
+  // Tín chỉ học lại mới (chưa từng đánh dấu) làm tăng tổng TC học lại để xét hạ bậc
+  const newImprovementCredits = maxAdvice.recommended.reduce(
+    (sum, r) =>
+      r.subject.letter === "F" || r.subject.isRetake
+        ? sum
+        : sum + r.subject.credits,
+    0,
+  );
+  const totalRetakeCredits =
+    Math.round((projectedSummary.retakeCredits + newImprovementCredits) * 100) /
+    100;
+  const excessRetakeCredits =
+    Math.round(
+      Math.max(0, totalRetakeCredits - projectedSummary.maxRetakeCredits) * 100,
+    ) / 100;
+
+  const projectedIncluded = subjects.filter(
+    (s) => s.isProjected && s.included && s.credits > 0,
+  );
+  const projectedCredits = projectedIncluded.reduce(
+    (sum, s) => sum + s.credits,
+    0,
+  );
+  const projectedUpgradeGain = projectedIncluded.reduce(
+    (sum, s) =>
+      sum +
+      Math.max(0, assumedScore4 - letterToScore4(s.letter)) * s.credits,
+    0,
+  );
+
+  // Điểm hệ 4 tích lũy thực tế (chưa gộp kỳ này) + điểm cải thiện môn cũ
+  const actualPoints = subjects.reduce(
+    (sum, s) =>
+      s.included && s.credits > 0 && !s.isProjected
+        ? sum + letterToScore4(s.letter) * s.credits
+        : sum,
+    0,
+  );
+  // Kỳ này: giữ nguyên điểm dự kiến cho kịch bản sàn, nâng lên mức giả định cho kịch bản tốt nhất
+  const projectedPointsAsIs = projectedIncluded.reduce(
+    (sum, s) => sum + letterToScore4(s.letter) * s.credits,
+    0,
+  );
+  const safeBasePoints = actualPoints + projectedPointsAsIs + improvementGain;
+  const bestBasePoints = safeBasePoints + projectedUpgradeGain;
+
+  // Tín chỉ còn lại sau khi đã trừ kỳ này (đã bao gồm chỗ học lại môn F)
+  const futureCredits = Math.max(
+    0,
+    Math.round((programCredits - projectedSummary.passedCountedCredits) * 100) /
+      100,
+  );
+
+  const buildScenario = (
+    targetGpa4: number,
+    targetLabel: string,
+    variant: "best" | "safe",
+  ): ScenarioResult => {
+    const basePoints = variant === "best" ? bestBasePoints : safeBasePoints;
+
+    let gpa4: number;
+    let futureBreakdown: CreditBreakdownItem[];
+    let requiredFutureGpa4: number | null;
+
+    if (variant === "best") {
+      const futurePoints = futureCredits * 4.0;
+      gpa4 = (basePoints + futurePoints) / programCredits;
+      futureBreakdown =
+        futureCredits > 0
+          ? [{ letter: "A", min10: 8.5, credits: futureCredits }]
+          : [];
+      requiredFutureGpa4 = futureCredits > 0 ? 4.0 : null;
+    } else if (futureCredits <= 0) {
+      gpa4 = basePoints / programCredits;
+      futureBreakdown = [];
+      requiredFutureGpa4 = null;
+    } else {
+      const neededPoints = targetGpa4 * programCredits - basePoints;
+      if (neededPoints <= 0) {
+        gpa4 = basePoints / programCredits;
+        futureBreakdown = allocateRemainingCredits(
+          futureCredits * 1.0,
+          futureCredits,
+        );
+        requiredFutureGpa4 = 0;
+      } else {
+        const required = neededPoints / futureCredits;
+        const cappedFuturePoints = Math.min(neededPoints, futureCredits * 4.0);
+        gpa4 = (basePoints + cappedFuturePoints) / programCredits;
+        futureBreakdown = allocateRemainingCredits(neededPoints, futureCredits);
+        requiredFutureGpa4 = Math.round(required * 100) / 100;
+      }
+    }
+
+    gpa4 = Math.round(Math.max(0, Math.min(4.0, gpa4)) * 100) / 100;
+    const classification = classifyGpa4(gpa4);
+    const downgrade = applyDegreeDowngrade(
+      classification,
+      totalRetakeCredits,
+      programCredits,
+      hasDisciplineWarning,
+    );
+
+    return {
+      gpa4,
+      classification,
+      effectiveDegree: downgrade.effectiveDegree,
+      downgraded: downgrade.isDowngraded,
+      reachesTarget:
+        degreeRank(downgrade.effectiveDegree) >= degreeRank(targetLabel),
+      retakeCredits: totalRetakeCredits,
+      excessRetakeCredits,
+      futureBreakdown,
+      requiredFutureGpa4,
+    };
+  };
+
+  const rows: ScenarioTargetRow[] = SCENARIO_TARGETS.map((target) => ({
+    targetLabel: target.label,
+    targetGpa4: target.gpa4,
+    best: buildScenario(target.gpa4, target.label, "best"),
+    safe: buildScenario(target.gpa4, target.label, "safe"),
+  }));
+
+  const topBest = rows[0]?.best;
+  let warning: string | null = null;
+  if (excessRetakeCredits > 0) {
+    warning = `Tổng tín chỉ học lại/cải thiện (${totalRetakeCredits} TC) vượt quỹ 5% (${projectedSummary.maxRetakeCredits} TC) — bằng sẽ bị hạ 1 bậc.`;
+  } else if (topBest && !topBest.reachesTarget) {
+    warning = `Ngay cả khi toàn bộ ${futureCredits} TC còn lại đạt A, GPA cao nhất chỉ là ${topBest.gpa4.toFixed(2)} (${topBest.effectiveDegree}) — không chạm được mốc Xuất sắc.`;
+  }
+
+  return {
+    rows,
+    assumedRetakeLetter: assumedLetter,
+    projectedCredits,
+    futureCredits,
+    maxRetakeCredits: projectedSummary.maxRetakeCredits,
+    usedRetakeCredits: totalRetakeCredits,
+    warning,
   };
 }
 

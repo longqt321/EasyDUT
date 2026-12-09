@@ -17,11 +17,13 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Alert } from "@/components/ui/alert";
+import { GraduationScenarioPanel } from "./graduation-scenario-panel";
 
 interface RetakeAdvisorPanelProps {
   subjects: GpaSubject[];
   targetGpa: number;
   programTotalCredits: number;
+  hasDisciplineWarning?: boolean;
 }
 
 const ASSUMED_OPTIONS: { letter: LetterGrade; label: string }[] = [
@@ -34,6 +36,7 @@ export function RetakeAdvisorPanel({
   subjects,
   targetGpa,
   programTotalCredits,
+  hasDisciplineWarning,
 }: RetakeAdvisorPanelProps) {
   const [assumedLetter, setAssumedLetter] = useState<LetterGrade>("A");
 
@@ -248,6 +251,13 @@ export function RetakeAdvisorPanel({
           )}
         </CardContent>
       </Card>
+
+      <GraduationScenarioPanel
+        subjects={subjects}
+        programTotalCredits={programTotalCredits}
+        hasDisciplineWarning={hasDisciplineWarning}
+        assumedRetakeLetter={assumedLetter}
+      />
     </div>
   );
 }

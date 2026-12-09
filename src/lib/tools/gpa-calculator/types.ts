@@ -87,6 +87,50 @@ export interface RetakeAdviceResult {
   summaryMessage: string;
 }
 
+/** Một kịch bản GPA tốt nhất hoặc sàn an toàn cho một mốc xếp loại */
+export interface ScenarioResult {
+  /** GPA hệ 4 dự kiến đạt được trong kịch bản */
+  gpa4: number;
+  /** Xếp loại thô theo GPA hệ 4 (trước khi hạ bậc) */
+  classification: string;
+  /** Bằng thực tế sau quy chế hạ bậc (5% + kỷ luật) */
+  effectiveDegree: string;
+  /** GPA thô đạt mốc nhưng bằng bị hạ 1 bậc */
+  downgraded: boolean;
+  /** Có chạm đúng mốc xếp loại đang xét (theo bằng thực tế) hay không */
+  reachesTarget: boolean;
+  /** Tổng tín chỉ học lại/cải thiện dùng trong kịch bản (không gồm môn F bắt buộc) */
+  retakeCredits: number;
+  /** Số tín chỉ học lại vượt quỹ 5% an toàn (càng lớn càng chắc bị hạ bậc) */
+  excessRetakeCredits: number;
+  /** Phân bổ điểm cần đạt ở các tín chỉ còn lại (sau khi trừ kỳ này) */
+  futureBreakdown: CreditBreakdownItem[];
+  /** Điểm TB hệ 4 cần đạt ở các tín chỉ còn lại (null nếu không cần/không thể) */
+  requiredFutureGpa4: number | null;
+}
+
+export interface ScenarioTargetRow {
+  targetLabel: string;
+  targetGpa4: number;
+  best: ScenarioResult;
+  safe: ScenarioResult;
+}
+
+export interface GraduationScenarios {
+  rows: ScenarioTargetRow[];
+  assumedRetakeLetter: LetterGrade;
+  /** Tổng tín chỉ kỳ này đang dùng điểm dự kiến */
+  projectedCredits: number;
+  /** Tổng tín chỉ còn lại sau khi đã tính kỳ này */
+  futureCredits: number;
+  /** Tín chỉ học lại tối đa được phép mà không bị hạ bậc */
+  maxRetakeCredits: number;
+  /** Tín chỉ học lại đã dùng khi tính kịch bản */
+  usedRetakeCredits: number;
+  /** Cảnh báo chung (vượt quỹ 5%, không thể đạt mốc...) */
+  warning: string | null;
+}
+
 export interface SemesterStat {
   semester: string;
   gpa4: number;

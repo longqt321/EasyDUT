@@ -6,6 +6,7 @@ import {
   calculateGpaSummary,
   classifyGpa4,
   computeSemesterStats,
+  computeGraduationScenarios,
   isNonGpaCourse,
   predictTargetGpa,
   score10ToLetter,
@@ -168,5 +169,55 @@ describe("DUT GPA grading engine", () => {
     expect(semStats).toHaveLength(3);
     expect(semStats[2].semester).toBe("1/2026-2027");
     expect(semStats[2].hasProjected).toBe(true);
+  });
+
+  it("computes best-case and safe-threshold scenarios for Xuất sắc / Giỏi / Khá", () => {
+    const subjects: GpaSubject[] = [
+      { id: "1", semester: "1/2023-2024", name: "Triết học", credits: 3, score10: 5.2, letter: "D+", included: true },
+      { id: "2", semester: "2/2023-2024", name: "Môn 2", credits: 3, score10: 9.0, letter: "A", included: true },
+      { id: "3", semester: "1/2026-2027", name: "Kỳ này", credits: 3, score10: null, letter: "C", included: true, isProjected: true },
+    ];
+
+    const result = computeGraduationScenarios(subjects, 100);
+    expect(result.rows.map((r) => r.targetLabel)).toEqual([
+      "Xuất sắc",
+      "Giỏi",
+      "Khá",
+    ]);
+    expect(result.projectedCredits).toBe(3);
+    expect(result.futureCredits).toBe(91); // 100 - 6 đã học - 3 kỳ này
+
+    const xs = result.rows[0];
+    expect(xs.best.gpa4).toBeGreaterThan(xs.safe.gpa4);
+    expect(xs.best.futureBreakdown).toEqual([
+      { letter: "A", min10: 8.5, credits: 91 },
+    ]);
+    expect(xs.safe.requiredFutureGpa4).not.toBeNull();
+    expect(xs.safe.requiredFutureGpa4!).toBeGreaterThan(3.2);
+    expect(xs.safe.futureBreakdown.length).toBeGreaterThan(0);
+
+    const kha = result.rows[2];
+    expect(kha.safe.reachesTarget).toBe(true);
+    expect(kha.safe.requiredFutureGpa4).toBeLessThan(
+      xs.safe.requiredFutureGpa4!,
+    );
+  });
+
+  it("excludes failed credits from the 5% improvement budget and warns on total retakes", () => {
+    const subjects: GpaSubject[] = [
+      { id: "f", name: "Môn F", credits: 3, score10: 2.0, letter: "F", included: true },
+      { id: "a", name: "Môn A", credits: 3, score10: 9.0, letter: "A", included: true },
+      { id: "b", name: "Môn C", credits: 3, score10: 6.0, letter: "C", included: true },
+    ];
+    const advice = adviseRetakes(subjects, 3.6, 100, "A");
+    // 5% của 100 = 5 TC; F=3 TC không ăn quỹ → vẫn có 5 TC cho cải thiện
+    expect(advice.remainingSafeBudget).toBe(5);
+    expect(advice.recommended.map((r) => r.subject.name)).toContain("Môn C");
+
+    const scenario = computeGraduationScenarios(subjects, 100);
+    // Tổng học lại = F(3) + cải thiện(3) = 6 > 5 TC → hạ bậc
+    expect(scenario.usedRetakeCredits).toBeGreaterThan(5);
+    expect(scenario.warning).toContain("hạ 1 bậc");
+    expect(scenario.rows[0].best.downgraded).toBe(true);
   });
 });
