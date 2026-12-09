@@ -1,5 +1,11 @@
 # Easy DUT
 
+[![Live demo](https://img.shields.io/badge/demo-easy--dut.vercel.app-black?logo=vercel)](https://easy-dut.vercel.app)
+![Next.js](https://img.shields.io/badge/Next.js_16-000?logo=nextdotjs)
+![License: MIT](https://img.shields.io/badge/license-MIT-green)
+
+> Open-source toolkit for DUT students: timetable parser with clash detection and a GPA calculator with target forecasting. Runs 100% in the browser, no login, no server.
+
 Bộ công cụ tiện ích mã nguồn mở dành cho sinh viên **Trường Đại học Bách khoa — Đại học Đà Nẵng (DUT)**.  
 100% xử lý trực tiếp tại trình duyệt (Static Export + `localStorage`), không cần đăng nhập và không gửi dữ liệu ra máy chủ.
 
@@ -38,3 +44,7 @@ npm run check     # Kiểm tra toàn diện: typecheck + lint + test + build
 ## Tác giả
 
 Xây dựng và phát triển bởi **Trần Đức Long — 23T_Nhat1**.
+
+## Giấy phép
+
+[MIT](./LICENSE)
