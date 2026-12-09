@@ -44,7 +44,7 @@ export function GradeScaleDialog() {
                 <tr key={row.letter}>
                   <td className="p-2.5 tabular-nums">
                     {row.min10.toFixed(1)} –{" "}
-                    {row.letter === "A" ? "10.0" : row.max10.toFixed(1)}
+                    {row.letter === "A+" ? "10.0" : row.max10.toFixed(1)}
                   </td>
                   <td className="p-2.5 text-center font-bold text-primary">
                     {row.letter}

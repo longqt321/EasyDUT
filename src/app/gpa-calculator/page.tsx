@@ -160,7 +160,7 @@ export default function GpaCalculatorPage() {
   const handleImport = (
     imported: GpaSubject[],
     mode: "replace" | "append",
-    meta: { warnings: string[]; mergedRetakes: number },
+    meta: { warnings: string[]; mergedRetakes: number; skippedUngraded: number },
   ) => {
     setImportWarnings(meta.warnings);
     if (imported.length === 0) {
@@ -171,11 +171,16 @@ export default function GpaCalculatorPage() {
     const next = mode === "replace" ? imported : [...imported, ...subjects];
     setSubjects(next);
     persist(next);
+    const details: string[] = [];
+    if (meta.mergedRetakes > 0) {
+      details.push(`gộp ${meta.mergedRetakes} môn học cải thiện`);
+    }
+    if (meta.skippedUngraded > 0) {
+      details.push(`bỏ qua ${meta.skippedUngraded} môn chưa có điểm / 0 TC`);
+    }
     setImportNotice(
       `Đã nhập ${imported.length} học phần${
-        meta.mergedRetakes > 0
-          ? ` (tự động gộp ${meta.mergedRetakes} môn học cải thiện lấy điểm cao nhất)`
-          : ""
+        details.length > 0 ? ` (${details.join(", ")})` : ""
       }.`,
     );
   };
@@ -185,6 +190,7 @@ export default function GpaCalculatorPage() {
     handleImport(result.subjects, "replace", {
       warnings: result.warnings,
       mergedRetakes: result.mergedRetakes,
+      skippedUngraded: result.skippedUngraded,
     });
   };
 

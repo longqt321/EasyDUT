@@ -10,7 +10,9 @@ import type { GpaSubject } from "../types";
 
 describe("DUT GPA grading engine", () => {
   it("converts score10 boundaries accurately to DUT letter grades", () => {
-    expect(score10ToLetter(10)).toBe("A");
+    expect(score10ToLetter(10)).toBe("A+");
+    expect(score10ToLetter(9.5)).toBe("A+");
+    expect(score10ToLetter(9.4)).toBe("A");
     expect(score10ToLetter(8.5)).toBe("A");
     expect(score10ToLetter(8.4)).toBe("B+");
     expect(score10ToLetter(8.0)).toBe("B+");

@@ -13,7 +13,8 @@ export const DUT_GRADE_SCALE: readonly {
   score4: number;
   mid10: number;
 }[] = [
-  { letter: "A", min10: 8.5, max10: 10.0, score4: 4.0, mid10: 9.0 },
+  { letter: "A+", min10: 9.5, max10: 10.0, score4: 4.0, mid10: 9.7 },
+  { letter: "A", min10: 8.5, max10: 9.49, score4: 4.0, mid10: 9.0 },
   { letter: "B+", min10: 8.0, max10: 8.49, score4: 3.5, mid10: 8.2 },
   { letter: "B", min10: 7.0, max10: 7.99, score4: 3.0, mid10: 7.5 },
   { letter: "C+", min10: 6.5, max10: 6.99, score4: 2.5, mid10: 6.7 },
@@ -34,6 +35,7 @@ export function isValidLetterGrade(value: string): value is LetterGrade {
 /** Quy đổi điểm hệ 10 → điểm chữ chuẩn DUT (làm tròn 1 chữ số thập phân theo quy chế) */
 export function score10ToLetter(score10: number): LetterGrade {
   const clamped = Math.max(0, Math.min(10, Math.round(score10 * 10) / 10));
+  if (clamped >= 9.5) return "A+";
   if (clamped >= 8.5) return "A";
   if (clamped >= 8.0) return "B+";
   if (clamped >= 7.0) return "B";

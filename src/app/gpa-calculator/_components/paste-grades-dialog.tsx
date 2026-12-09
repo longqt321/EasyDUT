@@ -25,7 +25,7 @@ interface PasteGradesDialogProps {
   onImport: (
     subjects: GpaSubject[],
     mode: "replace" | "append",
-    meta: { warnings: string[]; mergedRetakes: number },
+    meta: { warnings: string[]; mergedRetakes: number; skippedUngraded: number },
   ) => void;
 }
 
@@ -38,6 +38,7 @@ export function PasteGradesDialog({ onImport }: PasteGradesDialogProps) {
     onImport(result.subjects, mode, {
       warnings: result.warnings,
       mergedRetakes: result.mergedRetakes,
+      skippedUngraded: result.skippedUngraded,
     });
     if (result.subjects.length > 0) {
       setOpen(false);

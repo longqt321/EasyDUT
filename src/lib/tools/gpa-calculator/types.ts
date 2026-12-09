@@ -1,4 +1,4 @@
-export type LetterGrade = "A" | "B+" | "B" | "C+" | "C" | "D+" | "D" | "F";
+export type LetterGrade = "A+" | "A" | "B+" | "B" | "C+" | "C" | "D+" | "D" | "F";
 
 export interface GpaSubject {
   id: string;
@@ -33,4 +33,5 @@ export interface ParseGradesResult {
   subjects: GpaSubject[];
   warnings: string[];
   mergedRetakes: number;
+  skippedUngraded: number;
 }

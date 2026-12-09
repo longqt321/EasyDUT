@@ -24,4 +24,39 @@ describe("parseGradesText", () => {
     expect(result.subjects[0].letter).toBe("A");
     expect(result.subjects[1].letter).toBe("B+");
   });
+
+  it("parses full 18-column sv.dut.udn.vn transcript, supports A+, and skips ungraded/0-credit courses", () => {
+    const dutTranscript = [
+      "TT\tThông tin lớp học phần\tChi tiết điểm đánh giá lớp học phần\tKhảo sát ý kiến",
+      "Kỳ/ Năm học\tKỳ phụ\tMã lớp học phần\tTên lớp học phần\tSố TC\tCông thức điểm\tBT\tCK\tDA\tGK\tQT\tTH\tTN\tThang 10\tThang 4\tChữ\tLấy ý kiến\tĐã góp ý",
+      "65\t1/2026-2027\t\t1020413.2610.23.16\tKiểm thử phần mềm\t2\t[GK]*0.20+[BT]*0.20+[CK]*0.60\t\t\t\t9.0\t\t\t\t\t\t\t\t",
+      "59\t2/2025-2026\t\t1020252.2520.23.99\tCông nghệ phần mềm\t2\t[GK]*0.20+[BT]*0.20+[CK]*0.60\t8.3\t8.5\t\t6.0\t\t\t\t8.0\t3.5\tB+\t\t",
+      "56\t2/2025-2026\t\t1023880.2520.23.99\tLập trình mạng\t2.5\t[BT]*0.16+[GK]*0.16+[TH]*0.20+[CK]*0.48\t6.5\t9.5\t\t9.5\t\t10.0\t\t9.1\t4.0\tA\t\t",
+      "53\t2/2025-2026\t\t1023890.2520.23.99A\tTH Lập trình mạng (0.5TC)\t0\t[CK]*1.00\t\t10.0\t\t\t\t\t\t10.0\t4.0\tA+\t\t",
+      "18\t2/2023-2024\t\t1023280.2320.23.16\tCấu trúc dữ liệu\t2\t[GK]*0.30+[BT]*0.20+[CK]*0.50\t10.0\t9.5\t\t9.0\t\t\t\t9.5\t4.0\tA+\t\t",
+    ].join("\n");
+
+    const result = parseGradesText(dutTranscript);
+    expect(result.warnings).toEqual([]);
+    expect(result.skippedUngraded).toBe(2); // Kiểm thử phần mềm (chưa có điểm tổng kết) + TH 0TC
+    expect(result.subjects).toHaveLength(3);
+    expect(result.subjects[0]).toMatchObject({
+      name: "Công nghệ phần mềm",
+      credits: 2,
+      score10: 8.0,
+      letter: "B+",
+    });
+    expect(result.subjects[1]).toMatchObject({
+      name: "Lập trình mạng",
+      credits: 2.5,
+      score10: 9.1,
+      letter: "A",
+    });
+    expect(result.subjects[2]).toMatchObject({
+      name: "Cấu trúc dữ liệu",
+      credits: 2,
+      score10: 9.5,
+      letter: "A+",
+    });
+  });
 });
