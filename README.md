@@ -23,7 +23,7 @@ Bộ công cụ tiện ích mã nguồn mở dành cho sinh viên **Trường Đ
 - **Next.js 16** (`output: "export"`), **React 19**, **TypeScript 5**
 - **Tailwind CSS v4** + **Radix UI / shadcn/ui** + **next-themes**
 - **PapaParse** cho phân tích dữ liệu TSV
-- **PDF.js (`pdfjs-dist`)** & **Tesseract.js WASM (`vie+eng`)** cho đọc Ảnh/PDF 100% offline tại trình duyệt
+- **PDF.js (`pdfjs-dist`)** & **VieSVTR v7 ONNX (`onnxruntime-web` WASM)** cho đọc Ảnh/PDF tiếng Việt 100% offline tại trình duyệt (cắt từng ô bảng + cache mô hình bằng Browser Cache API)
 - **Vitest** cho kiểm thử đơn vị (unit tests)
 
 ## Cài đặt & Phát triển

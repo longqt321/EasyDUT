@@ -4,6 +4,7 @@ import {
   reconstructTableFromPdfItems,
 } from "../layout-reconstruct";
 import { postProcessDutTsv } from "../post-process";
+import { VIETOCR_VOCAB, ctcGreedyDecode } from "../viesvtr-charset";
 import type { PdfTextBox, WordBox } from "../types";
 
 describe("reconstructTableFromBoxes", () => {
@@ -63,5 +64,37 @@ describe("postProcessDutTsv", () => {
     const noisy = "1\t1020113\tCấu trúc dữ liệu\t3\t8,2\tB +";
     const cleaned = postProcessDutTsv(noisy, "grades");
     expect(cleaned).toBe("1\t1020113\tCấu trúc dữ liệu\t3\t8.2\tB+");
+  });
+
+  it("strips trailing registration timestamp glued to weeks cell", () => {
+    const noisy = "1\t1024010.2620.23.16\tKhai phá\t3\tGV\tThứ 2: 1-3,E2.102\t22-25:29-40 11271:2026";
+    const cleaned = postProcessDutTsv(noisy, "schedule");
+    expect(cleaned).toContain("\t22-25;29-40");
+    expect(cleaned).not.toContain("11271:2026");
+  });
+});
+
+describe("ctcGreedyDecode (VieSVTR v7)", () => {
+  it("collapses repeated tokens, drops blanks, and decodes Vietnamese characters", () => {
+    const vocabSize = Array.from(VIETOCR_VOCAB).length + 1;
+    const idxOf = (ch: string) => Array.from(VIETOCR_VOCAB).indexOf(ch) + 1;
+    const targetSeq = [
+      idxOf("X"),
+      idxOf("X"),
+      0, // blank
+      idxOf("ử"),
+      0,
+      idxOf(" "),
+      idxOf("l"),
+      idxOf("ý"),
+    ];
+    const logits = new Float32Array(targetSeq.length * vocabSize).fill(-5);
+    targetSeq.forEach((cls, t) => {
+      logits[t * vocabSize + cls] = 8;
+    });
+
+    const decoded = ctcGreedyDecode(logits, targetSeq.length, vocabSize);
+    expect(decoded.text).toBe("Xử lý");
+    expect(decoded.confidence).toBeGreaterThan(95);
   });
 });

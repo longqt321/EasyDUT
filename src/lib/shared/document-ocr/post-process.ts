@@ -41,11 +41,15 @@ function repairScheduleCell(cell: string): string {
 /**
  * Chuẩn hóa chuỗi tuần học sau OCR:
  * - "22-25:29-40" → "22-25;29-40"
+ * - "22-25:29-40 11271:2026" (khi ô Tuần học bị dính nhẹ ngày Đ.Ký) → "22-25;29-40"
  */
 function repairWeeksCell(cell: string): string {
   const trimmed = cell.trim();
-  if (/^\d{1,2}\s*[-–—]\s*\d{1,2}(?:\s*[:;,]\s*\d{1,2}\s*[-–—]\s*\d{1,2})*$/.test(trimmed)) {
-    return trimmed.replace(/[–—]/g, "-").replace(/:/g, ";");
+  const weeksPrefix = trimmed.match(
+    /^(\d{1,2}\s*[-–—]\s*\d{1,2}(?:\s*[:;,]\s*\d{1,2}\s*[-–—]\s*\d{1,2})*)(?:\s+\d+[/:].*)?$/,
+  );
+  if (weeksPrefix) {
+    return weeksPrefix[1].replace(/[–—]/g, "-").replace(/:/g, ";").trim();
   }
   return cell;
 }
