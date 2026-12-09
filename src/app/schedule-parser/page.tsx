@@ -48,6 +48,7 @@ import { ScheduleGrid } from "./_components/schedule-grid";
 import { ScheduleMobileAgenda } from "./_components/schedule-mobile-agenda";
 import { ScheduleTable } from "./_components/schedule-table";
 import { ScheduleHelpDialog } from "./_components/help-dialog";
+import { DocumentImportZone } from "@/components/shared/document-import-zone";
 
 interface StoredSchedule {
   rawText: string;
@@ -209,6 +210,14 @@ export default function ScheduleParserPage() {
               <ScheduleHelpDialog />
             </div>
           </div>
+
+          <DocumentImportZone
+            mode="schedule"
+            onExtracted={(res) => {
+              setRawText(res.tsv);
+              runParse(res.tsv);
+            }}
+          />
 
           <Textarea
             id="schedule-raw-input"

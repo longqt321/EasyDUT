@@ -11,6 +11,7 @@ import type { GpaSubject } from "@/lib/tools/gpa-calculator/types";
 import { Button } from "@/components/ui/button";
 import { CopyButton } from "@/components/ui/copy-button";
 import { Textarea } from "@/components/ui/textarea";
+import { DocumentImportZone } from "@/components/shared/document-import-zone";
 import {
   Dialog,
   DialogContent,
@@ -63,6 +64,13 @@ export function PasteGradesDialog({ onImport }: PasteGradesDialogProps) {
         </DialogHeader>
 
         <div className="space-y-3">
+          <DocumentImportZone
+            mode="grades"
+            compact
+            listenGlobalPaste={open}
+            onExtracted={(res) => setRaw(res.tsv)}
+          />
+
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-xs font-medium text-muted-foreground">
               Mẹo: nếu copy trực tiếp bị lệch cột, dùng script Console:
