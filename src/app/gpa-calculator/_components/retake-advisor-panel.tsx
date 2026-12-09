@@ -1,0 +1,202 @@
+"use client";
+
+import { useMemo, useState } from "react";
+import { Award, CheckCircle2, Sparkles, TrendingUp } from "lucide-react";
+import { adviseRetakes } from "@/lib/tools/gpa-calculator/engine";
+import type {
+  GpaSubject,
+  LetterGrade,
+} from "@/lib/tools/gpa-calculator/types";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Alert } from "@/components/ui/alert";
+
+interface RetakeAdvisorPanelProps {
+  subjects: GpaSubject[];
+  targetGpa: number;
+  programTotalCredits: number;
+}
+
+const ASSUMED_OPTIONS: { letter: LetterGrade; label: string }[] = [
+  { letter: "A", label: "Giả định lên A (4.0)" },
+  { letter: "B+", label: "Giả định lên B+ (3.5)" },
+  { letter: "B", label: "Giả định lên B (3.0)" },
+];
+
+export function RetakeAdvisorPanel({
+  subjects,
+  targetGpa,
+  programTotalCredits,
+}: RetakeAdvisorPanelProps) {
+  const [assumedLetter, setAssumedLetter] = useState<LetterGrade>("A");
+
+  const advice = useMemo(
+    () =>
+      adviseRetakes(subjects, targetGpa, programTotalCredits, assumedLetter),
+    [subjects, targetGpa, programTotalCredits, assumedLetter],
+  );
+
+  const recommendedIds = useMemo(
+    () => new Set(advice.recommended.map((r) => r.subject.id)),
+    [advice.recommended],
+  );
+
+  return (
+    <div className="space-y-4">
+      <Card>
+        <CardHeader className="pb-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <CardTitle className="flex items-center gap-2 text-base">
+              <Sparkles className="size-4 text-primary" />
+              Tư vấn môn nên học cải thiện (tối ưu trong quỹ 5% an toàn)
+            </CardTitle>
+            <div className="flex flex-wrap gap-1.5">
+              {ASSUMED_OPTIONS.map((opt) => (
+                <Button
+                  key={opt.letter}
+                  type="button"
+                  size="sm"
+                  variant={assumedLetter === opt.letter ? "default" : "secondary"}
+                  onClick={() => setAssumedLetter(opt.letter)}
+                >
+                  {opt.label}
+                </Button>
+              ))}
+            </div>
+          </div>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <Alert variant={advice.reachesTarget ? "success" : "default"}>
+            {advice.reachesTarget ? (
+              <CheckCircle2 className="size-4 shrink-0 mt-0.5" />
+            ) : (
+              <TrendingUp className="size-4 shrink-0 mt-0.5 text-primary" />
+            )}
+            <div className="text-xs space-y-1">
+              <p className="font-semibold">{advice.summaryMessage}</p>
+              <p className="text-muted-foreground">
+                Quỹ học lại/cải thiện an toàn còn lại:{" "}
+                <strong className="text-foreground">
+                  {advice.remainingSafeBudget} TC
+                </strong>{" "}
+                · GPA dự kiến sau tổ hợp gợi ý:{" "}
+                <strong className="text-primary">
+                  {advice.projectedGpa4.toFixed(2)}
+                </strong>
+              </p>
+            </div>
+          </Alert>
+
+          {advice.recommended.length > 0 && (
+            <div className="rounded-xl border border-primary/25 bg-primary/5 p-4 space-y-2.5">
+              <div className="flex items-center gap-2 text-xs font-semibold text-primary">
+                <Award className="size-4" />
+                Tổ hợp tối ưu đề xuất ({advice.recommended.length} môn ·{" "}
+                {advice.recommendedCredits} TC):
+              </div>
+              <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                {advice.recommended.map((item) => (
+                  <div
+                    key={item.subject.id}
+                    className="rounded-xl border border-border bg-card p-3 space-y-1 text-xs"
+                  >
+                    <div className="font-semibold text-foreground line-clamp-1">
+                      {item.subject.name}
+                    </div>
+                    <div className="flex items-center justify-between text-muted-foreground">
+                      <span>
+                        {item.subject.credits} TC ·{" "}
+                        <strong className="text-rose-600 dark:text-rose-400">
+                          {item.subject.letter}
+                        </strong>{" "}
+                        →{" "}
+                        <strong className="text-emerald-600 dark:text-emerald-400">
+                          {assumedLetter}
+                        </strong>
+                      </span>
+                      <Badge variant="success">
+                        +{item.gpaGain.toFixed(3)} GPA
+                      </Badge>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {advice.allCandidates.length > 0 ? (
+            <div className="rounded-xl border border-border overflow-x-auto">
+              <table className="w-full text-left text-xs border-collapse">
+                <thead>
+                  <tr className="border-b border-border bg-muted/60 text-muted-foreground font-semibold">
+                    <th className="p-3">Học phần có thể cải thiện</th>
+                    <th className="p-3 text-center">TC</th>
+                    <th className="p-3 text-center">Điểm hiện tại</th>
+                    <th className="p-3 text-center">Mức tăng GPA</th>
+                    <th className="p-3 text-center">Hiệu quả / TC</th>
+                    <th className="p-3 text-right">Đề xuất</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border">
+                  {advice.allCandidates.slice(0, 15).map((cand) => {
+                    const isPicked = recommendedIds.has(cand.subject.id);
+                    return (
+                      <tr
+                        key={cand.subject.id}
+                        className={
+                          isPicked
+                            ? "bg-primary/5"
+                            : "hover:bg-muted/40 transition-colors"
+                        }
+                      >
+                        <td className="p-3 font-medium text-foreground">
+                          {cand.subject.name}
+                        </td>
+                        <td className="p-3 text-center tabular-nums">
+                          {cand.subject.credits}
+                        </td>
+                        <td className="p-3 text-center">
+                          <Badge
+                            variant={
+                              cand.subject.letter === "F"
+                                ? "destructive"
+                                : cand.currentScore4 <= 2.0
+                                  ? "warning"
+                                  : "secondary"
+                            }
+                          >
+                            {cand.subject.letter} ({cand.currentScore4.toFixed(1)})
+                          </Badge>
+                        </td>
+                        <td className="p-3 text-center font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">
+                          +{cand.gpaGain.toFixed(3)}
+                        </td>
+                        <td className="p-3 text-center text-muted-foreground tabular-nums">
+                          +{cand.gainPerCredit.toFixed(3)}/TC
+                        </td>
+                        <td className="p-3 text-right">
+                          {isPicked ? (
+                            <Badge variant="success">Nên ưu tiên</Badge>
+                          ) : cand.subject.letter === "F" ? (
+                            <Badge variant="destructive">Bắt buộc học lại</Badge>
+                          ) : (
+                            <span className="text-muted-foreground">—</span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <p className="text-xs text-muted-foreground text-center py-6">
+              Chưa có môn nào có điểm thấp hơn mức {assumedLetter}.
+            </p>
+          )}
+        </CardContent>
+      </Card>
+    </div>
+  );
+}

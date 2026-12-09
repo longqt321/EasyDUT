@@ -25,8 +25,18 @@ interface DocumentImportZoneProps {
   mode: DocumentMode;
   onExtracted: (result: DocumentExtractResult) => void;
   listenGlobalPaste?: boolean;
+  /** Cho phép chọn/kéo thả nhiều ảnh cùng lúc và Ctrl+V nối tiếp từng ảnh */
+  multiple?: boolean;
   compact?: boolean;
   className?: string;
+}
+
+interface ScannedBatchItem {
+  id: string;
+  name: string;
+  sourceType: DocumentExtractResult["sourceType"];
+  confidence: number;
+  lineCount: number;
 }
 
 const ACCEPTED_TYPES = [
@@ -50,6 +60,7 @@ export function DocumentImportZone({
   mode,
   onExtracted,
   listenGlobalPaste = true,
+  multiple = false,
   compact = false,
   className,
 }: DocumentImportZoneProps) {
@@ -62,6 +73,7 @@ export function DocumentImportZone({
   const [lastResult, setLastResult] = useState<DocumentExtractResult | null>(
     null,
   );
+  const [history, setHistory] = useState<ScannedBatchItem[]>([]);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -70,9 +82,10 @@ export function DocumentImportZone({
     };
   }, [previewUrl]);
 
-  const handleFile = useCallback(
-    async (file: File | Blob, label?: string) => {
-      if (!isSupportedFile(file)) {
+  const processFiles = useCallback(
+    async (files: (File | Blob)[], customLabel?: string) => {
+      const validFiles = files.filter(isSupportedFile);
+      if (validFiles.length === 0) {
         setError(
           "Định dạng chưa hỗ trợ. Vui lòng chọn ảnh (PNG, JPG, WebP) hoặc file PDF.",
         );
@@ -80,46 +93,75 @@ export function DocumentImportZone({
       }
 
       setError(null);
-      setLastResult(null);
       setProcessing(true);
-      setProgress({ stage: "Đang chuẩn bị tài liệu...", percent: 5 });
 
-      const displayName =
-        label ?? ("name" in file && file.name ? file.name : "Ảnh dán từ Clipboard");
-      setFileName(displayName);
+      const batch = multiple ? validFiles : [validFiles[0]];
 
-      // Tạo ảnh preview nếu là file ảnh
-      if (file.type.startsWith("image/")) {
-        const nextUrl = URL.createObjectURL(file);
-        setPreviewUrl((prev) => {
-          if (prev) URL.revokeObjectURL(prev);
-          return nextUrl;
+      for (let i = 0; i < batch.length; i++) {
+        const file = batch[i];
+        const displayName =
+          customLabel ??
+          ("name" in file && file.name
+            ? file.name
+            : `Ảnh dán #${history.length + i + 1}`);
+        setFileName(displayName);
+
+        if (file.type.startsWith("image/")) {
+          const nextUrl = URL.createObjectURL(file);
+          setPreviewUrl((prev) => {
+            if (prev) URL.revokeObjectURL(prev);
+            return nextUrl;
+          });
+        } else {
+          setPreviewUrl((prev) => {
+            if (prev) URL.revokeObjectURL(prev);
+            return null;
+          });
+        }
+
+        const prefix =
+          batch.length > 1 ? `[Ảnh ${i + 1}/${batch.length}] ` : "";
+        setProgress({
+          stage: `${prefix}Đang chuẩn bị tài liệu...`,
+          percent: 5,
         });
-      } else {
-        setPreviewUrl((prev) => {
-          if (prev) URL.revokeObjectURL(prev);
-          return null;
-        });
+
+        try {
+          const result = await extractDocumentToTsv(file, mode, (p) => {
+            setProgress({ stage: `${prefix}${p.stage}`, percent: p.percent });
+          });
+          setLastResult(result);
+          const lineCount = result.tsv
+            .split("\n")
+            .filter((l) => l.trim().length > 0).length;
+          if (multiple) {
+            setHistory((prev) => [
+              ...prev,
+              {
+                id: `${Date.now()}-${i}`,
+                name: displayName,
+                sourceType: result.sourceType,
+                confidence: result.confidence,
+                lineCount,
+              },
+            ]);
+          }
+          onExtracted(result);
+        } catch (err) {
+          const msg =
+            err instanceof Error
+              ? err.message
+              : "Không thể đọc nội dung từ file này.";
+          setError(`Lỗi khi trích xuất ${displayName}: ${msg}`);
+        }
       }
 
-      try {
-        const result = await extractDocumentToTsv(file, mode, setProgress);
-        setLastResult(result);
-        onExtracted(result);
-      } catch (err) {
-        const msg =
-          err instanceof Error
-            ? err.message
-            : "Không thể đọc nội dung từ file này.";
-        setError(`Lỗi khi trích xuất dữ liệu: ${msg}`);
-      } finally {
-        setProcessing(false);
-      }
+      setProcessing(false);
     },
-    [mode, onExtracted],
+    [history.length, mode, multiple, onExtracted],
   );
 
-  // Lắng nghe Ctrl+V ảnh toàn trang (không cản trở Ctrl+V text thông thường)
+  // Lắng nghe Ctrl+V ảnh toàn trang (hỗ trợ dán nối tiếp từng ảnh khi multiple=true)
   useEffect(() => {
     if (!listenGlobalPaste) return;
 
@@ -128,29 +170,34 @@ export function DocumentImportZone({
       const items = e.clipboardData?.items;
       if (!items) return;
 
+      const pastedImages: File[] = [];
       for (const item of Array.from(items)) {
         if (item.type.startsWith("image/")) {
           const blob = item.getAsFile();
-          if (blob) {
-            e.preventDefault();
-            void handleFile(blob, "Ảnh dán từ Ctrl+V");
-            return;
-          }
+          if (blob) pastedImages.push(blob);
         }
+      }
+
+      if (pastedImages.length > 0) {
+        e.preventDefault();
+        void processFiles(
+          pastedImages,
+          pastedImages.length === 1 ? "Ảnh dán từ Ctrl+V" : undefined,
+        );
       }
     };
 
     window.addEventListener("paste", onPaste);
     return () => window.removeEventListener("paste", onPaste);
-  }, [handleFile, listenGlobalPaste, processing]);
+  }, [listenGlobalPaste, processFiles, processing]);
 
   const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
     e.preventDefault();
     setDragging(false);
     if (processing) return;
-    const file = e.dataTransfer.files?.[0];
-    if (file) {
-      void handleFile(file);
+    const dropped = Array.from(e.dataTransfer.files ?? []);
+    if (dropped.length > 0) {
+      void processFiles(dropped);
     }
   };
 
@@ -159,6 +206,7 @@ export function DocumentImportZone({
     setPreviewUrl(null);
     setFileName(null);
     setLastResult(null);
+    setHistory([]);
     setError(null);
     setProgress(null);
   };
@@ -183,11 +231,12 @@ export function DocumentImportZone({
         <input
           ref={fileInputRef}
           type="file"
+          multiple={multiple}
           accept="image/png,image/jpeg,image/webp,application/pdf,.pdf"
           className="hidden"
           onChange={(e) => {
-            const f = e.target.files?.[0];
-            if (f) void handleFile(f);
+            const selected = Array.from(e.target.files ?? []);
+            if (selected.length > 0) void processFiles(selected);
             e.target.value = "";
           }}
         />
@@ -203,11 +252,30 @@ export function DocumentImportZone({
             </div>
             <div className="space-y-0.5 text-xs">
               <p className="font-semibold text-foreground">
-                Quét nhanh từ Ảnh chụp màn hình hoặc PDF (100% Offline)
+                {multiple
+                  ? "Quét nhiều Ảnh chụp bảng điểm hoặc PDF (tự khử trùng lặp)"
+                  : "Quét nhanh từ Ảnh chụp màn hình hoặc PDF (100% Offline)"}
               </p>
               <p className="text-muted-foreground">
-                Nhấn <kbd className="rounded border px-1 py-0.5 font-mono text-[10px]">Ctrl+V</kbd>{" "}
-                để dán ảnh trực tiếp, kéo thả hoặc chọn file PNG / JPG / PDF.
+                {multiple ? (
+                  <>
+                    Chọn cùng lúc nhiều ảnh hoặc nhấn{" "}
+                    <kbd className="rounded border px-1 py-0.5 font-mono text-[10px]">
+                      Ctrl+V
+                    </kbd>{" "}
+                    liên tiếp từng phần bảng điểm — hệ thống tự gộp &amp; loại
+                    dòng chụp chồng lấn.
+                  </>
+                ) : (
+                  <>
+                    Nhấn{" "}
+                    <kbd className="rounded border px-1 py-0.5 font-mono text-[10px]">
+                      Ctrl+V
+                    </kbd>{" "}
+                    để dán ảnh trực tiếp, kéo thả hoặc chọn file PNG / JPG /
+                    PDF.
+                  </>
+                )}
               </p>
             </div>
           </div>
@@ -221,9 +289,9 @@ export function DocumentImportZone({
               onClick={() => fileInputRef.current?.click()}
             >
               <Upload className="size-3.5" />
-              Chọn Ảnh / PDF
+              {multiple ? "Chọn nhiều Ảnh / PDF" : "Chọn Ảnh / PDF"}
             </Button>
-            {(lastResult || error) && !processing && (
+            {(lastResult || error || history.length > 0) && !processing && (
               <Button
                 type="button"
                 variant="ghost"
@@ -256,7 +324,7 @@ export function DocumentImportZone({
           </div>
         )}
 
-        {/* Kết quả trích xuất + ảnh thu nhỏ */}
+        {/* Kết quả gần nhất */}
         {lastResult && !processing && (
           <div className="mt-3 flex flex-wrap items-center gap-3 rounded-lg border border-border bg-card p-2.5 text-xs">
             {previewUrl ? (
@@ -293,10 +361,22 @@ export function DocumentImportZone({
                 </Badge>
               </div>
               <p className="text-[11px] text-muted-foreground">
-                Đã đổ dữ liệu vào ô văn bản bên dưới — bạn có thể chỉnh nhanh nếu
-                có dấu tiếng Việt bị lệch.
+                {multiple
+                  ? "Bạn có thể tiếp tục Ctrl+V thêm ảnh phần tiếp theo — hệ thống sẽ tự nối và khử trùng lặp."
+                  : "Đã đổ dữ liệu vào ô văn bản bên dưới — bạn có thể chỉnh nhanh nếu cần."}
               </p>
             </div>
+          </div>
+        )}
+
+        {/* Lịch sử các ảnh đã quét trong phiên (chế độ multiple) */}
+        {multiple && history.length > 0 && !processing && (
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            {history.map((item, idx) => (
+              <Badge key={item.id} variant="secondary" className="text-[11px]">
+                #{idx + 1} {item.name} ({item.lineCount} dòng)
+              </Badge>
+            ))}
           </div>
         )}
       </div>

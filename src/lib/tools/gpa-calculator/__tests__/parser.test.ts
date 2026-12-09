@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { GPA_SAMPLE_DATA, parseGradesText } from "../parser";
+import { GPA_SAMPLE_DATA, mergeGradeSubjects, parseGradesText } from "../parser";
 
 describe("parseGradesText", () => {
   it("parses DUT sample grade table, merges retakes keeping highest score, and excludes GDTC", () => {
@@ -58,5 +58,33 @@ describe("parseGradesText", () => {
       score10: 9.5,
       letter: "A+",
     });
+    expect(result.inProgress).toHaveLength(1);
+    expect(result.inProgress[0].name).toBe("Kiểm thử phần mềm");
+  });
+
+  it("distinguishes multi-screenshot overlap duplicates from real retakes", () => {
+    const img1 = parseGradesText(
+      "59\t2/2025-2026\t\t1020252.2520.23.99\tCông nghệ phần mềm\t2\t[GK]*0.2\t8.3\t8.5\t\t6.0\t\t\t\t8.0\t3.5\tB+\t\t",
+    );
+    // Same screenshot overlap (exact same full class code) -> skipped duplicate, NOT retake!
+    const img2Overlap = parseGradesText(
+      "59\t2/2025-2026\t\t1020252.2520.23.99\tCông nghệ phần mềm\t2\t[GK]*0.2\t8.3\t8.5\t\t6.0\t\t\t\t8.0\t3.5\tB+\t\t",
+    );
+    const mergedOverlap = mergeGradeSubjects(img1.subjects, img2Overlap.subjects);
+    expect(mergedOverlap.skippedDuplicates).toBe(1);
+    expect(mergedOverlap.mergedRetakes).toBe(0);
+    expect(mergedOverlap.subjects[0].isRetake).toBe(false);
+
+    // Real retake in a later semester (same base code 1020252, higher score A) -> merged retake, isRetake = true!
+    const img3Retake = parseGradesText(
+      "70\t1/2026-2027\t\t1020252.2610.23.16\tCông nghệ phần mềm\t2\t[GK]*0.2\t9.0\t9.0\t\t9.0\t\t\t\t9.0\t4.0\tA\t\t",
+    );
+    const mergedRetake = mergeGradeSubjects(
+      mergedOverlap.subjects,
+      img3Retake.subjects,
+    );
+    expect(mergedRetake.mergedRetakes).toBe(1);
+    expect(mergedRetake.subjects[0].letter).toBe("A");
+    expect(mergedRetake.subjects[0].isRetake).toBe(true);
   });
 });

@@ -1,10 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
+  adviseRetakes,
+  applyDegreeDowngrade,
   calculateGpaSummary,
   classifyGpa4,
+  computeSemesterStats,
   isNonGpaCourse,
   predictTargetGpa,
   score10ToLetter,
+  simulateWithInProgress,
 } from "../engine";
 import type { GpaSubject } from "../types";
 
@@ -65,5 +69,62 @@ describe("DUT GPA grading engine", () => {
 
     const achieved = predictTargetGpa(3.9, 100, 2.5, 10);
     expect(achieved.status).toBe("achieved");
+  });
+
+  it("applies DUT 5% retake credit downgrade rule only to Xuất sắc and Giỏi", () => {
+    // 130 TC -> 5% = 6.5 TC. 7 TC retake -> downgrade Xuất sắc -> Giỏi, Giỏi -> Khá
+    const downgradedXs = applyDegreeDowngrade("Xuất sắc", 7, 130, false);
+    expect(downgradedXs.isDowngraded).toBe(true);
+    expect(downgradedXs.effectiveDegree).toBe("Giỏi");
+
+    const downgradedGioi = applyDegreeDowngrade("Giỏi", 7, 130, false);
+    expect(downgradedGioi.isDowngraded).toBe(true);
+    expect(downgradedGioi.effectiveDegree).toBe("Khá");
+
+    // Khá is never downgraded even if > 5%
+    const kha = applyDegreeDowngrade("Khá", 12, 130, false);
+    expect(kha.isDowngraded).toBe(false);
+    expect(kha.effectiveDegree).toBe("Khá");
+
+    // 6 TC <= 6.5 TC -> safe!
+    const safe = applyDegreeDowngrade("Xuất sắc", 6, 130, false);
+    expect(safe.isDowngraded).toBe(false);
+    expect(safe.effectiveDegree).toBe("Xuất sắc");
+  });
+
+  it("recommends optimal retake subset within 5% budget via 0/1 Knapsack", () => {
+    const subjects: GpaSubject[] = [
+      { id: "1", name: "Môn A", credits: 3, score10: 9.0, letter: "A", included: true },
+      { id: "2", name: "Môn B", credits: 3, score10: 9.0, letter: "A", included: true },
+      { id: "3", name: "Triết học", credits: 3, score10: 5.2, letter: "D+", included: true }, // 1.5 -> +2.5 * 3
+      { id: "4", name: "Phương pháp tính", credits: 3, score10: 5.6, letter: "C", included: true }, // 2.0 -> +2.0 * 3
+      { id: "5", name: "Tiếng Nhật", credits: 1, score10: 6.7, letter: "C+", included: true }, // 2.5 -> +1.5 * 1
+    ];
+    // Total 13 TC, weighted4 = 12 + 12 + 4.5 + 6 + 2.5 = 37 -> GPA = 2.85
+    // Program 130 TC -> 5% budget = 6.5 TC. Retaking Triết (3 TC) + PPT (3 TC) = 6 TC <= 6.5 TC!
+    const advice = adviseRetakes(subjects, 3.6, 130, "A");
+    expect(advice.recommendedCredits).toBeLessThanOrEqual(6.5);
+    expect(advice.recommended.map((r) => r.subject.name)).toContain("Triết học");
+    expect(advice.projectedGpa4).toBeGreaterThan(3.5);
+  });
+
+  it("simulates What-If in-progress courses and computes semester GPA trend", () => {
+    const subjects: GpaSubject[] = [
+      { id: "1", semester: "1/2023-2024", name: "Môn 1", credits: 3, score10: 7.5, letter: "B", included: true },
+      { id: "2", semester: "2/2023-2024", name: "Môn 2", credits: 3, score10: 9.0, letter: "A", included: true },
+    ];
+    const sim = simulateWithInProgress(
+      subjects,
+      [{ id: "ip1", name: "Môn 3", credits: 3, projectedLetter: "A" }],
+      130,
+    );
+    expect(sim.gpa4).toBe(3.67);
+    expect(sim.remainingCredits).toBe(121);
+
+    const semStats = computeSemesterStats(subjects);
+    expect(semStats).toHaveLength(2);
+    expect(semStats[0].semester).toBe("1/2023-2024");
+    expect(semStats[0].gpa4).toBe(3.0);
+    expect(semStats[1].gpa4).toBe(4.0);
   });
 });

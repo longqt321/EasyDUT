@@ -7,7 +7,7 @@ import {
   GPA_SAMPLE_DATA,
   parseGradesText,
 } from "@/lib/tools/gpa-calculator/parser";
-import type { GpaSubject } from "@/lib/tools/gpa-calculator/types";
+import type { ParseGradesResult } from "@/lib/tools/gpa-calculator/types";
 import { Button } from "@/components/ui/button";
 import { CopyButton } from "@/components/ui/copy-button";
 import { Textarea } from "@/components/ui/textarea";
@@ -22,11 +22,7 @@ import {
 } from "@/components/ui/dialog";
 
 interface PasteGradesDialogProps {
-  onImport: (
-    subjects: GpaSubject[],
-    mode: "replace" | "append",
-    meta: { warnings: string[]; mergedRetakes: number; skippedUngraded: number },
-  ) => void;
+  onImport: (result: ParseGradesResult, mode: "replace" | "append") => void;
 }
 
 export function PasteGradesDialog({ onImport }: PasteGradesDialogProps) {
@@ -35,12 +31,8 @@ export function PasteGradesDialog({ onImport }: PasteGradesDialogProps) {
 
   const handleApply = (mode: "replace" | "append") => {
     const result = parseGradesText(raw);
-    onImport(result.subjects, mode, {
-      warnings: result.warnings,
-      mergedRetakes: result.mergedRetakes,
-      skippedUngraded: result.skippedUngraded,
-    });
-    if (result.subjects.length > 0) {
+    onImport(result, mode);
+    if (result.subjects.length > 0 || result.inProgress.length > 0) {
       setOpen(false);
       setRaw("");
     }
@@ -56,11 +48,11 @@ export function PasteGradesDialog({ onImport }: PasteGradesDialogProps) {
       </DialogTrigger>
       <DialogContent className="max-w-2xl">
         <DialogHeader>
-          <DialogTitle>Dán nhanh bảng điểm từ sv.dut.udn.vn</DialogTitle>
+          <DialogTitle>Dán hoặc quét nhiều ảnh bảng điểm sv.dut.udn.vn</DialogTitle>
           <DialogDescription>
-            Hỗ trợ copy trực tiếp bảng điểm từ cổng Sinh viên DUT hoặc bảng
-            Excel/Sheets (tự động gộp môn học cải thiện lấy điểm cao nhất và tắt
-            tính GPA cho GDTC/GDQP).
+            Hỗ trợ copy bảng điểm 18 cột từ sv.dut.udn.vn, chọn nhiều ảnh chụp
+            màn hình hoặc dán nối tiếp bằng Ctrl+V (tự khử trùng lặp giữa các
+            ảnh và giữ lại môn kỳ hiện tại cho chế độ Giả lập).
           </DialogDescription>
         </DialogHeader>
 
@@ -68,8 +60,11 @@ export function PasteGradesDialog({ onImport }: PasteGradesDialogProps) {
           <DocumentImportZone
             mode="grades"
             compact
+            multiple
             listenGlobalPaste={open}
-            onExtracted={(res) => setRaw(res.tsv)}
+            onExtracted={(res) =>
+              setRaw((prev) => (prev.trim() ? `${prev}\n${res.tsv}` : res.tsv))
+            }
           />
 
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -105,7 +100,7 @@ export function PasteGradesDialog({ onImport }: PasteGradesDialogProps) {
               onClick={() => handleApply("append")}
               disabled={!raw.trim()}
             >
-              Gộp thêm vào bảng hiện tại
+              Gộp thêm (khử trùng lặp)
             </Button>
             <Button
               type="button"

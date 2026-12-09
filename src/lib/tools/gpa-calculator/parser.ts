@@ -5,7 +5,12 @@ import {
   letterToScore4,
   score10ToLetter,
 } from "./engine";
-import type { GpaSubject, LetterGrade, ParseGradesResult } from "./types";
+import type {
+  GpaSubject,
+  InProgressSubject,
+  LetterGrade,
+  ParseGradesResult,
+} from "./types";
 
 export const GPA_SAMPLE_DATA = `STT	Mã HP	Tên học phần	Số TC	Điểm thang 10	Điểm chữ
 1	1020113	Cấu trúc dữ liệu và giải thuật	3	8.6	A
@@ -51,25 +56,151 @@ function parseNumber(raw: string): number | null {
   return Number.isFinite(num) ? num : null;
 }
 
+function normalizeNameKey(name: string): string {
+  return name.trim().toLowerCase().replace(/\s+/g, " ");
+}
+
+function getCourseDedupKey(subject: Pick<GpaSubject, "code" | "name">): string {
+  if (subject.code) {
+    const base = subject.code.split(".")[0]?.trim();
+    if (base) return `code:${base.toLowerCase()}`;
+  }
+  return `name:${normalizeNameKey(subject.name)}`;
+}
+
 /**
- * Nhận diện cấu trúc bảng điểm chính thức của sv.dut.udn.vn:
- * TT | Kỳ/Năm học | Kỳ phụ | Mã LHP | Tên LHP | Số TC | Công thức | BT | CK | DA | GK | QT | TH | TN | Thang 10 | Thang 4 | Chữ | ...
+ * Kiểm tra 2 bản ghi là "trùng do chụp nhiều ảnh gối lên nhau" hay là "học lại / cải thiện thật".
+ * - Cùng Mã LHP đầy đủ (có chứa kỳ+nhóm, VD 1020252.2520.23.99) → chắc chắn trùng ảnh.
+ * - Cùng tên + số TC + điểm chữ + điểm 10 (và cùng học kỳ nếu có) → trùng ảnh.
+ * - Khác học kỳ hoặc khác điểm → học lại / cải thiện thật!
  */
+function isSameScreenshotDuplicate(a: GpaSubject, b: GpaSubject): boolean {
+  if (
+    a.code &&
+    b.code &&
+    a.code.includes(".") &&
+    b.code.includes(".") &&
+    a.code.toLowerCase() === b.code.toLowerCase()
+  ) {
+    return true;
+  }
+
+  const sameCore =
+    normalizeNameKey(a.name) === normalizeNameKey(b.name) &&
+    a.credits === b.credits &&
+    a.letter === b.letter &&
+    a.score10 === b.score10;
+
+  if (!sameCore) return false;
+  if (a.semester && b.semester && a.semester !== b.semester) return false;
+  return true;
+}
+
+/**
+ * Gộp danh sách môn mới vào danh sách môn hiện có (dùng khi chụp nhiều ảnh hoặc bấm "Gộp thêm"):
+ * - Tự bỏ qua các dòng trùng do ảnh chụp chồng lấn (`skippedDuplicates`, KHÔNG đánh dấu học lại).
+ * - Tự nhận diện môn học lại / cải thiện (`mergedRetakes`, giữ điểm cao nhất và bật `isRetake: true`).
+ */
+export function mergeGradeSubjects(
+  existing: GpaSubject[],
+  incoming: GpaSubject[],
+): {
+  subjects: GpaSubject[];
+  addedCount: number;
+  skippedDuplicates: number;
+  mergedRetakes: number;
+} {
+  const map = new Map<string, GpaSubject>();
+  for (const s of existing) {
+    map.set(getCourseDedupKey(s), s);
+  }
+
+  let addedCount = 0;
+  let skippedDuplicates = 0;
+  let mergedRetakes = 0;
+
+  for (const candidate of incoming) {
+    const key = getCourseDedupKey(candidate);
+    const prev = map.get(key);
+
+    if (!prev) {
+      map.set(key, candidate);
+      addedCount++;
+      continue;
+    }
+
+    if (isSameScreenshotDuplicate(prev, candidate)) {
+      skippedDuplicates++;
+      continue;
+    }
+
+    // Học lại / học cải thiện thật: giữ điểm cao nhất và đánh dấu isRetake = true (tính vào quỹ 5%)
+    mergedRetakes++;
+    const prevRank = letterToScore4(prev.letter) * 100 + (prev.score10 ?? 0);
+    const candRank =
+      letterToScore4(candidate.letter) * 100 + (candidate.score10 ?? 0);
+    const winner = candRank >= prevRank ? candidate : prev;
+    map.set(key, {
+      ...winner,
+      id: prev.id,
+      isRetake: true,
+    });
+  }
+
+  return {
+    subjects: Array.from(map.values()),
+    addedCount,
+    skippedDuplicates,
+    mergedRetakes,
+  };
+}
+
+/**
+ * Gộp danh sách môn đang học (What-If) không trùng lặp.
+ */
+export function mergeInProgressSubjects(
+  existing: InProgressSubject[],
+  incoming: InProgressSubject[],
+): InProgressSubject[] {
+  const map = new Map<string, InProgressSubject>();
+  for (const s of existing) {
+    map.set(getCourseDedupKey(s), s);
+  }
+  for (const s of incoming) {
+    const key = getCourseDedupKey(s);
+    if (!map.has(key)) {
+      map.set(key, s);
+    }
+  }
+  return Array.from(map.values());
+}
+
 function tryParseDutPortalRow(
   cells: string[],
-): {
-  kind: "ok";
-  code: string;
-  name: string;
-  credits: number;
-  score10: number | null;
-  letter: LetterGrade;
-} | { kind: "ungraded" } | null {
-  // Tìm vị trí cột Kỳ/Năm học (VD: "2/2025-2026") hoặc cột Mã LHP (VD: "1020252.2520.23.99")
+):
+  | {
+      kind: "graded";
+      semester?: string;
+      code: string;
+      name: string;
+      credits: number;
+      score10: number | null;
+      letter: LetterGrade;
+    }
+  | {
+      kind: "in_progress";
+      semester?: string;
+      code: string;
+      name: string;
+      credits: number;
+    }
+  | { kind: "skip" }
+  | null {
   const codeIdx = cells.findIndex((c) => DUT_CLASS_CODE_PATTERN.test(c));
   const semIdx = cells.findIndex((c) => SEMESTER_PATTERN.test(c));
   if (codeIdx === -1 && semIdx === -1) return null;
 
+  const semester = semIdx !== -1 ? cells[semIdx] : undefined;
   const actualCodeIdx = codeIdx !== -1 ? codeIdx : semIdx + 2;
   const code = cells[actualCodeIdx] ?? "";
   const name = cells[actualCodeIdx + 1] ?? "";
@@ -77,8 +208,6 @@ function tryParseDutPortalRow(
 
   if (!name || credits === null) return null;
 
-  // Các cột điểm chữ/thang 10 nằm phía sau công thức điểm (từ actualCodeIdx + 4 trở đi).
-  // Bảng điểm DUT luôn kết thúc phần điểm bằng bộ 3 cột liên tiếp: [Thang 10, Thang 4, Chữ].
   const tail = cells.slice(actualCodeIdx + 4);
   let letterIdx = -1;
   for (let i = tail.length - 1; i >= 0; i--) {
@@ -88,13 +217,15 @@ function tryParseDutPortalRow(
     }
   }
 
-  // Nếu chưa có điểm chữ (môn đang học ở kỳ hiện tại hoặc GDTC 0 TC chưa chấm) → bỏ qua nhẹ nhàng
+  if (credits <= 0) {
+    return { kind: "skip" };
+  }
+
   if (letterIdx === -1) {
-    return { kind: "ungraded" };
+    return { kind: "in_progress", semester, code, name, credits };
   }
 
   const letter = tail[letterIdx].toUpperCase() as LetterGrade;
-  // Thang 10 thường đứng trước Chữ 2 ô (cách Thang 4 ở giữa), fallback đứng ngay trước Chữ 1 ô
   const cand2 = letterIdx >= 2 ? parseNumber(tail[letterIdx - 2] ?? "") : null;
   const cand1 = letterIdx >= 1 ? parseNumber(tail[letterIdx - 1] ?? "") : null;
 
@@ -105,21 +236,24 @@ function tryParseDutPortalRow(
     score10 = cand1;
   }
 
-  // Bỏ qua các học phần 0 tín chỉ (VD: TH 0TC đã gộp vào môn chính, GDTC 0TC)
-  if (credits <= 0) {
-    return { kind: "ungraded" };
-  }
-
-  return { kind: "ok", code, name, credits, score10, letter };
+  return { kind: "graded", semester, code, name, credits, score10, letter };
 }
 
 /**
- * Parse dữ liệu bảng điểm dán từ sv.dut.udn.vn (đầy đủ 18+ cột) hoặc Excel/Sheets rút gọn.
- * Tự động bỏ qua các môn đang học chưa có điểm tổng kết / 0 tín chỉ, gộp môn học cải thiện lấy điểm cao nhất.
+ * Parse dữ liệu bảng điểm dán từ sv.dut.udn.vn (đầy đủ 18+ cột) hoặc Excel/Sheets / OCR ảnh.
+ * - Tách riêng môn đã có điểm (`subjects`) và môn đang học chưa có điểm (`inProgress` cho What-If).
+ * - Phân biệt trùng ảnh (`skippedDuplicates`) vs học lại thật (`mergedRetakes` + `isRetake: true`).
  */
 export function parseGradesText(text: string): ParseGradesResult {
   if (!text?.trim()) {
-    return { subjects: [], warnings: [], mergedRetakes: 0, skippedUngraded: 0 };
+    return {
+      subjects: [],
+      inProgress: [],
+      warnings: [],
+      skippedDuplicates: 0,
+      mergedRetakes: 0,
+      skippedUngraded: 0,
+    };
   }
 
   const normalized = text.replace(/\r\n?/g, "\n");
@@ -129,8 +263,8 @@ export function parseGradesText(text: string): ParseGradesResult {
   });
 
   const warnings: string[] = [];
-  const dedupMap = new Map<string, GpaSubject>();
-  let mergedRetakes = 0;
+  const rawGraded: GpaSubject[] = [];
+  const rawInProgress: InProgressSubject[] = [];
   let skippedUngraded = 0;
   let seq = 1;
 
@@ -139,44 +273,43 @@ export function parseGradesText(text: string): ParseGradesResult {
     if (cells.every((c) => !c)) continue;
     if (isHeaderRow(cells)) continue;
 
-    // 1. Ưu tiên nhận diện chuẩn bảng điểm sv.dut.udn.vn (có Kỳ/Năm học + Mã LHP)
+    // 1. Bảng điểm chính thức sv.dut.udn.vn
     const dutRow = tryParseDutPortalRow(cells);
     if (dutRow) {
-      if (dutRow.kind === "ungraded") {
+      if (dutRow.kind === "skip") {
         skippedUngraded++;
         continue;
       }
+      if (dutRow.kind === "in_progress") {
+        skippedUngraded++;
+        if (!isNonGpaCourse(dutRow.name)) {
+          rawInProgress.push({
+            id: `ip-${seq++}-${Date.now()}`,
+            code: dutRow.code,
+            semester: dutRow.semester,
+            name: dutRow.name,
+            credits: dutRow.credits,
+            projectedLetter: "B+",
+          });
+        }
+        continue;
+      }
 
-      const candidate: GpaSubject = {
+      rawGraded.push({
         id: `sub-${seq++}-${Date.now()}`,
         code: dutRow.code,
+        semester: dutRow.semester,
         name: dutRow.name,
         credits: dutRow.credits,
         score10: dutRow.score10,
         letter: dutRow.letter,
         included: !isNonGpaCourse(dutRow.name),
-      };
-
-      // Dùng mã học phần gốc (phần trước dấu chấm đầu tiên) để gộp chính xác môn học cải thiện qua các kỳ
-      const baseCode = dutRow.code.split(".")[0] || dutRow.name;
-      const dedupKey = baseCode.toLowerCase();
-      const existing = dedupMap.get(dedupKey);
-      if (existing) {
-        mergedRetakes++;
-        const existingRank =
-          letterToScore4(existing.letter) * 100 + (existing.score10 ?? 0);
-        const candidateRank =
-          letterToScore4(candidate.letter) * 100 + (candidate.score10 ?? 0);
-        if (candidateRank >= existingRank) {
-          dedupMap.set(dedupKey, candidate);
-        }
-      } else {
-        dedupMap.set(dedupKey, candidate);
-      }
+        isRetake: dutRow.letter === "F",
+      });
       continue;
     }
 
-    // 2. Fallback cho bảng rút gọn (Excel/Sheets: [STT] | [Mã HP] | Tên HP | Số TC | Điểm)
+    // 2. Bảng rút gọn (Excel/Sheets hoặc OCR ảnh gọn)
     let cols = cells;
     if (/^\d+$/.test(cols[0]) && cols.length >= 4) {
       cols = cols.slice(1);
@@ -240,6 +373,15 @@ export function parseGradesText(text: string): ParseGradesResult {
 
     if (!letter) {
       skippedUngraded++;
+      if (!isNonGpaCourse(name)) {
+        rawInProgress.push({
+          id: `ip-${seq++}-${Date.now()}`,
+          code,
+          name,
+          credits,
+          projectedLetter: "B+",
+        });
+      }
       continue;
     }
 
@@ -255,7 +397,7 @@ export function parseGradesText(text: string): ParseGradesResult {
       }
     }
 
-    const candidate: GpaSubject = {
+    rawGraded.push({
       id: `sub-${seq++}-${Date.now()}`,
       code,
       name,
@@ -263,28 +405,18 @@ export function parseGradesText(text: string): ParseGradesResult {
       score10,
       letter,
       included: !isNonGpaCourse(name),
-    };
-
-    const dedupKey = (code ? code.split(".")[0] : name).toLowerCase();
-    const existing = dedupMap.get(dedupKey);
-    if (existing) {
-      mergedRetakes++;
-      const existingRank =
-        letterToScore4(existing.letter) * 100 + (existing.score10 ?? 0);
-      const candidateRank =
-        letterToScore4(candidate.letter) * 100 + (candidate.score10 ?? 0);
-      if (candidateRank >= existingRank) {
-        dedupMap.set(dedupKey, candidate);
-      }
-    } else {
-      dedupMap.set(dedupKey, candidate);
-    }
+      isRetake: letter === "F",
+    });
   }
 
+  const merged = mergeGradeSubjects([], rawGraded);
+
   return {
-    subjects: Array.from(dedupMap.values()),
+    subjects: merged.subjects,
+    inProgress: mergeInProgressSubjects([], rawInProgress),
     warnings,
-    mergedRetakes,
+    skippedDuplicates: merged.skippedDuplicates,
+    mergedRetakes: merged.mergedRetakes,
     skippedUngraded,
   };
 }

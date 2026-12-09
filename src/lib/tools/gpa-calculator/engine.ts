@@ -1,9 +1,20 @@
 import type {
   GpaSubject,
   GpaSummary,
+  InProgressSubject,
   LetterGrade,
+  RetakeAdviceResult,
+  RetakeCandidate,
+  SemesterStat,
   TargetPrediction,
 } from "./types";
+
+/** Các mức tổng tín chỉ CTĐT phổ biến tại ĐH Bách khoa Đà Nẵng */
+export const DUT_PROGRAM_PRESETS = [
+  { label: "Cử nhân (130 TC)", credits: 130 },
+  { label: "Kỹ sư (150 TC)", credits: 150 },
+  { label: "Kỹ sư 5 năm (180 TC)", credits: 180 },
+] as const;
 
 /** Bảng quy đổi thang điểm chuẩn ĐH Bách khoa Đà Nẵng (ĐH Đà Nẵng) */
 export const DUT_GRADE_SCALE: readonly {
@@ -71,24 +82,84 @@ export function isNonGpaCourse(name: string): boolean {
   );
 }
 
-/** Tính tổng hợp GPA hệ 4, hệ 10, tín chỉ & xếp loại */
-export function calculateGpaSummary(subjects: GpaSubject[]): GpaSummary {
+/**
+ * Áp dụng quy chế hạ bậc tốt nghiệp tại ĐH Bách khoa Đà Nẵng (Thông tư 08/2021/TT-BGDĐT):
+ * - Chỉ hạ 1 mức đối với hạng Xuất sắc (→ Giỏi) hoặc Giỏi (→ Khá).
+ * - Bị hạ khi: (1) Tổng TC học lại + học cải thiện > 5% tổng TC CTĐT, hoặc (2) Bị kỷ luật từ mức cảnh cáo trở lên.
+ */
+export function applyDegreeDowngrade(
+  rawClassification: string,
+  retakeCredits: number,
+  programTotalCredits: number,
+  hasDisciplineWarning: boolean,
+): {
+  effectiveDegree: string;
+  isDowngraded: boolean;
+  reasons: string[];
+  maxRetakeCredits: number;
+} {
+  const maxRetakeCredits = Math.round(programTotalCredits * 0.05 * 100) / 100;
+  const reasons: string[] = [];
+
+  if (retakeCredits > maxRetakeCredits) {
+    reasons.push(
+      `Số tín chỉ học lại/cải thiện (${retakeCredits} TC) vượt quá 5% tổng CTĐT (${maxRetakeCredits} TC).`,
+    );
+  }
+  if (hasDisciplineWarning) {
+    reasons.push("Có kỷ luật từ mức cảnh cáo trở lên trong thời gian học.");
+  }
+
+  const canBeDowngraded =
+    rawClassification === "Xuất sắc" || rawClassification === "Giỏi";
+  const isDowngraded = canBeDowngraded && reasons.length > 0;
+
+  let effectiveDegree = rawClassification;
+  if (isDowngraded) {
+    effectiveDegree = rawClassification === "Xuất sắc" ? "Giỏi" : "Khá";
+  }
+
+  return { effectiveDegree, isDowngraded, reasons, maxRetakeCredits };
+}
+
+/** Tính tổng hợp GPA hệ 4, hệ 10, tín chỉ, quỹ học lại 5% & xếp loại bằng thực tế */
+export function calculateGpaSummary(
+  subjects: GpaSubject[],
+  options?: {
+    programTotalCredits?: number;
+    hasDisciplineWarning?: boolean;
+  },
+): GpaSummary {
+  const programTotalCredits = Math.max(1, options?.programTotalCredits ?? 130);
+  const hasDisciplineWarning = options?.hasDisciplineWarning ?? false;
+
   let totalCredits = 0;
   let countedCredits = 0;
   let passedCredits = 0;
+  let failedCredits = 0;
+  let retakeCredits = 0;
   let weighted4 = 0;
   let weighted10 = 0;
 
   for (const subject of subjects) {
-    const credits = Number.isFinite(subject.credits) && subject.credits > 0
-      ? subject.credits
-      : 0;
+    const credits =
+      Number.isFinite(subject.credits) && subject.credits > 0
+        ? subject.credits
+        : 0;
     if (credits === 0) continue;
 
     totalCredits += credits;
     const score4 = letterToScore4(subject.letter);
-    if (subject.letter !== "F") {
+
+    if (subject.letter === "F") {
+      failedCredits += credits;
+    } else {
       passedCredits += credits;
+    }
+
+    // Môn bị F (bắt buộc học lại) hoặc đã được đánh dấu học lại/cải thiện đều tính vào quỹ 5%
+    if (subject.isRetake || subject.letter === "F") {
+      retakeCredits += credits;
     }
 
     if (subject.included) {
@@ -111,19 +182,44 @@ export function calculateGpaSummary(subjects: GpaSubject[]): GpaSummary {
       ? Math.round((weighted10 / countedCredits) * 100) / 100
       : 0;
 
+  const classification =
+    countedCredits > 0 ? classifyGpa4(gpa4) : "Chưa có dữ liệu";
+
+  const { effectiveDegree, isDowngraded, reasons, maxRetakeCredits } =
+    applyDegreeDowngrade(
+      classification,
+      retakeCredits,
+      programTotalCredits,
+      hasDisciplineWarning,
+    );
+
+  const remainingCredits = Math.max(0, programTotalCredits - passedCredits);
+  const progressPercent = Math.min(
+    100,
+    Math.round((passedCredits / programTotalCredits) * 100),
+  );
+
   return {
     gpa4,
     gpa10,
     totalCredits,
     countedCredits,
     passedCredits,
-    classification: countedCredits > 0 ? classifyGpa4(gpa4) : "Chưa có dữ liệu",
+    failedCredits,
+    retakeCredits,
+    classification,
+    effectiveDegree,
+    isDowngraded,
+    downgradeReasons: reasons,
+    maxRetakeCredits,
+    remainingCredits,
+    progressPercent,
   };
 }
 
 /** Tìm bậc điểm chữ tối thiểu cần đạt tương ứng với GPA hệ 4 yêu cầu */
 function minLetterForGpa4(requiredGpa4: number): LetterGrade {
-  const ordered = [...DUT_GRADE_SCALE].reverse(); // F -> A
+  const ordered = [...DUT_GRADE_SCALE].reverse(); // F -> A+
   for (const item of ordered) {
     if (item.score4 >= requiredGpa4) return item.letter;
   }
@@ -151,7 +247,9 @@ export function predictTargetGpa(
       requiredGpa4: 0,
       recommendedLetter: null,
       message:
-        "Vui lòng nhập GPA mục tiêu trong khoảng 0.01 – 4.00 và số tín chỉ còn lại > 0.",
+        remainingCredits <= 0
+          ? "Bạn đã hoàn thành đủ số tín chỉ của chương trình đào tạo."
+          : "Vui lòng nhập GPA mục tiêu trong khoảng 0.01 – 4.00 và số tín chỉ còn lại > 0.",
     };
   }
 
@@ -182,7 +280,7 @@ export function predictTargetGpa(
       status: "impossible",
       requiredGpa4: rounded,
       recommendedLetter: null,
-      message: `Cần trung bình ${rounded.toFixed(2)}/4.0 (vượt mức tối đa 4.0). Ngay cả khi đạt toàn điểm A ở ${remainingCredits} TC còn lại, GPA tối đa đạt được là ${maxPossible.toFixed(2)} — bạn cần học cải thiện thêm môn điểm thấp.`,
+      message: `Cần trung bình ${rounded.toFixed(2)}/4.0 (vượt mức tối đa 4.0). Ngay cả khi đạt toàn điểm A ở ${remainingCredits} TC còn lại, GPA tối đa là ${maxPossible.toFixed(2)} — hãy xem bảng Gợi ý học cải thiện bên dưới.`,
     };
   }
 
@@ -191,6 +289,256 @@ export function predictTargetGpa(
     status: "possible",
     requiredGpa4: rounded,
     recommendedLetter,
-    message: `Cần đạt trung bình tối thiểu ${rounded.toFixed(2)}/4.0 (tương đương mức điểm ${recommendedLetter} trở lên) cho ${remainingCredits} tín chỉ còn lại.`,
+    message: `Cần đạt trung bình tối thiểu ${rounded.toFixed(2)}/4.0 (tương đương mức ${recommendedLetter} trở lên) cho ${remainingCredits} tín chỉ còn lại.`,
   };
+}
+
+/**
+ * Thuật toán 0/1 Knapsack tối ưu chọn môn học cải thiện trong đúng Quỹ 5% an toàn còn lại
+ * để kéo GPA tích lũy lên gần nhất (hoặc chạm) targetGpa4 với ít tín chỉ nhất mà KHÔNG bị hạ bậc bằng.
+ */
+export function adviseRetakes(
+  subjects: GpaSubject[],
+  targetGpa4: number,
+  programTotalCredits: number,
+  assumedLetter: LetterGrade = "A",
+): RetakeAdviceResult {
+  const summary = calculateGpaSummary(subjects, { programTotalCredits });
+  const assumedScore4 = letterToScore4(assumedLetter);
+  const remainingSafeBudget = Math.max(
+    0,
+    Math.round((summary.maxRetakeCredits - summary.retakeCredits) * 100) / 100,
+  );
+
+  // Lọc các môn tính GPA có điểm hiện tại thấp hơn điểm giả định
+  const allCandidates: RetakeCandidate[] = [];
+  for (const subject of subjects) {
+    if (!subject.included || subject.credits <= 0) continue;
+    const currentScore4 = letterToScore4(subject.letter);
+    if (currentScore4 >= assumedScore4) continue;
+
+    const deltaPoints = (assumedScore4 - currentScore4) * subject.credits;
+    const gpaGain =
+      summary.countedCredits > 0 ? deltaPoints / summary.countedCredits : 0;
+
+    allCandidates.push({
+      subject,
+      currentScore4,
+      assumedScore4,
+      gpaGain: Math.round(gpaGain * 1000) / 1000,
+      gainPerCredit:
+        Math.round((gpaGain / subject.credits) * 1000) / 1000,
+    });
+  }
+
+  // Sắp xếp danh sách gợi ý theo hiệu quả tăng GPA giảm dần
+  allCandidates.sort(
+    (a, b) => b.gpaGain - a.gpaGain || b.gainPerCredit - a.gainPerCredit,
+  );
+
+  if (summary.countedCredits === 0 || allCandidates.length === 0) {
+    return {
+      recommended: [],
+      allCandidates,
+      recommendedCredits: 0,
+      projectedGpa4: summary.gpa4,
+      reachesTarget: summary.gpa4 >= targetGpa4,
+      remainingSafeBudget,
+      summaryMessage:
+        summary.gpa4 >= targetGpa4
+          ? `GPA hiện tại (${summary.gpa4.toFixed(2)}) đã đạt mục tiêu ${targetGpa4.toFixed(2)}.`
+          : "Không có môn nào thấp hơn mức điểm cải thiện giả định.",
+    };
+  }
+
+  // Quy đổi trọng lượng tín chỉ sang bước 0.5 TC để giải 0/1 Knapsack chính xác bằng DP
+  const capacity = Math.floor(remainingSafeBudget * 2 + 1e-6);
+  const pool = allCandidates.filter(
+    (c) =>
+      // Môn đã đánh dấu học lại/F đã nằm trong retakeCredits → chi phí thêm vào quỹ = 0
+      c.subject.isRetake ||
+      c.subject.letter === "F" ||
+      Math.round(c.subject.credits * 2) <= capacity,
+  );
+
+  const n = pool.length;
+  // dp[w] = tổng điểm hệ 4 tăng thêm lớn nhất với sức chứa w (đơn vị 0.5 TC)
+  const dp = new Array<number>(capacity + 1).fill(0);
+  const take: boolean[][] = Array.from({ length: n }, () =>
+    new Array<boolean>(capacity + 1).fill(false),
+  );
+
+  for (let i = 0; i < n; i++) {
+    const item = pool[i];
+    const extraWeight =
+      item.subject.isRetake || item.subject.letter === "F"
+        ? 0
+        : Math.round(item.subject.credits * 2);
+    const val = (item.assumedScore4 - item.currentScore4) * item.subject.credits;
+
+    for (let w = capacity; w >= extraWeight; w--) {
+      if (dp[w - extraWeight] + val > dp[w] + 1e-9) {
+        dp[w] = dp[w - extraWeight] + val;
+        take[i][w] = true;
+      }
+    }
+  }
+
+  const neededPoints = Math.max(
+    0,
+    (targetGpa4 - summary.gpa4) * summary.countedCredits,
+  );
+
+  // Chọn sức chứa NHỎ NHẤT đạt đủ mục tiêu; nếu không đủ thì chọn sức chứa cho mức tăng lớn nhất
+  let chosenW = capacity;
+  let reachesTarget = false;
+  for (let w = 0; w <= capacity; w++) {
+    if (dp[w] + 1e-6 >= neededPoints) {
+      chosenW = w;
+      reachesTarget = true;
+      break;
+    }
+  }
+  if (!reachesTarget) {
+    let bestVal = -1;
+    for (let w = 0; w <= capacity; w++) {
+      if (dp[w] > bestVal + 1e-9) {
+        bestVal = dp[w];
+        chosenW = w;
+      }
+    }
+  }
+
+  // Truy vết bộ môn tối ưu
+  const recommended: RetakeCandidate[] = [];
+  let curW = chosenW;
+  for (let i = n - 1; i >= 0; i--) {
+    if (take[i][curW]) {
+      const item = pool[i];
+      recommended.push(item);
+      const extraWeight =
+        item.subject.isRetake || item.subject.letter === "F"
+          ? 0
+          : Math.round(item.subject.credits * 2);
+      curW -= extraWeight;
+    }
+  }
+  recommended.reverse();
+
+  const recommendedCredits = recommended.reduce(
+    (sum, r) => sum + r.subject.credits,
+    0,
+  );
+  const totalGainPoints = recommended.reduce(
+    (sum, r) => sum + (r.assumedScore4 - r.currentScore4) * r.subject.credits,
+    0,
+  );
+  const projectedGpa4 =
+    Math.round(
+      (summary.gpa4 + totalGainPoints / summary.countedCredits) * 100,
+    ) / 100;
+
+  let summaryMessage: string;
+  if (summary.gpa4 >= targetGpa4) {
+    summaryMessage = `GPA hiện tại (${summary.gpa4.toFixed(2)}) đã đạt mục tiêu ${targetGpa4.toFixed(2)}. Không cần học cải thiện thêm.`;
+  } else if (remainingSafeBudget <= 0 && recommended.length === 0) {
+    summaryMessage = `Quỹ học lại/cải thiện an toàn 5% (${summary.maxRetakeCredits} TC) đã hết — học cải thiện thêm sẽ bị hạ bậc bằng tốt nghiệp.`;
+  } else if (reachesTarget) {
+    summaryMessage = `Chỉ cần cải thiện ${recommended.length} môn (${recommendedCredits} TC, an toàn trong quỹ 5%) lên mức ${assumedLetter} để kéo GPA từ ${summary.gpa4.toFixed(2)} → ${projectedGpa4.toFixed(2)}.`;
+  } else {
+    summaryMessage = `Trong quỹ 5% còn lại (${remainingSafeBudget} TC), tổ hợp tối ưu ${recommended.length} môn (${recommendedCredits} TC) kéo GPA tối đa từ ${summary.gpa4.toFixed(2)} → ${projectedGpa4.toFixed(2)} (vẫn cần kết hợp điểm tốt ở các môn kỳ tới).`;
+  }
+
+  return {
+    recommended,
+    allCandidates,
+    recommendedCredits,
+    projectedGpa4,
+    reachesTarget,
+    remainingSafeBudget,
+    summaryMessage,
+  };
+}
+
+/** Giả lập GPA tích lũy khi cộng thêm các môn đang học kỳ hiện tại (What-If Simulator) */
+export function simulateWithInProgress(
+  subjects: GpaSubject[],
+  inProgress: InProgressSubject[],
+  programTotalCredits: number,
+  hasDisciplineWarning = false,
+): GpaSummary {
+  const virtualSubjects: GpaSubject[] = [
+    ...subjects,
+    ...inProgress
+      .filter((s) => s.credits > 0)
+      .map((s) => ({
+        id: `sim-${s.id}`,
+        code: s.code,
+        semester: s.semester,
+        name: s.name,
+        credits: s.credits,
+        score10: letterToMidScore10(s.projectedLetter),
+        letter: s.projectedLetter,
+        included: !isNonGpaCourse(s.name),
+      })),
+  ];
+
+  return calculateGpaSummary(virtualSubjects, {
+    programTotalCredits,
+    hasDisciplineWarning,
+  });
+}
+
+/** Thống kê GPA & số tín chỉ theo từng học kỳ (sắp xếp theo thứ tự thời gian tăng dần) */
+export function computeSemesterStats(subjects: GpaSubject[]): SemesterStat[] {
+  const map = new Map<string, GpaSubject[]>();
+  for (const s of subjects) {
+    if (!s.semester || !s.included || s.credits <= 0) continue;
+    const list = map.get(s.semester) ?? [];
+    list.push(s);
+    map.set(s.semester, list);
+  }
+
+  const parseSemKey = (sem: string): number => {
+    const m = sem.match(/^(\d+)\/(\d{4})/);
+    if (!m) return 0;
+    return parseInt(m[2], 10) * 10 + parseInt(m[1], 10);
+  };
+
+  return Array.from(map.entries())
+    .sort(([a], [b]) => parseSemKey(a) - parseSemKey(b))
+    .map(([semester, list]) => {
+      const credits = list.reduce((sum, s) => sum + s.credits, 0);
+      const weighted = list.reduce(
+        (sum, s) => sum + letterToScore4(s.letter) * s.credits,
+        0,
+      );
+      return {
+        semester,
+        gpa4: credits > 0 ? Math.round((weighted / credits) * 100) / 100 : 0,
+        credits,
+        subjectCount: list.length,
+      };
+    });
+}
+
+/** Thống kê phân bố số môn theo từng bậc điểm chữ (A+ → F) */
+export function computeGradeDistribution(
+  subjects: GpaSubject[],
+): { letter: LetterGrade; count: number; percent: number }[] {
+  const counted = subjects.filter((s) => s.included && s.credits > 0);
+  const total = counted.length;
+  const counts = new Map<LetterGrade, number>();
+  for (const s of counted) {
+    counts.set(s.letter, (counts.get(s.letter) ?? 0) + 1);
+  }
+
+  return LETTER_GRADES.map((letter) => {
+    const count = counts.get(letter) ?? 0;
+    return {
+      letter,
+      count,
+      percent: total > 0 ? Math.round((count / total) * 100) : 0,
+    };
+  });
 }
