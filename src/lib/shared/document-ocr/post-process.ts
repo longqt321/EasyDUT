@@ -1,4 +1,8 @@
 import type { DocumentMode } from "./types";
+import {
+  correctVietnameseCourseName,
+  correctVietnameseLecturerName,
+} from "./spell-correct";
 
 /**
  * Sửa lỗi OCR phổ biến trong mã lớp học phần DUT:
@@ -64,40 +68,75 @@ export function postProcessDutTsv(tsv: string, mode: DocumentMode): string {
     .replace(/\r\n?/g, "\n")
     .split("\n")
     .map((line) => {
-      const cells = line.split("\t").map((rawCell, colIdx) => {
-        // Bỏ ký tự viền bảng dính ở đầu/cuối ô
-        let cell = rawCell.replace(/^[|¦│\[\]]+\s*/, "").replace(/\s*[|¦│\[\]]+$/, "").trim();
-        if (!cell) return "";
+      // Bước 1: Chuẩn hóa mức ô (tách ô bị dính mã LHP + tên môn, sửa regex cơ bản)
+      const normalizedCells: string[] = [];
+      for (const [colIdx, rawCell] of line.split("\t").entries()) {
+        let cell = rawCell
+          .replace(/^[|¦│\[\]]+\s*/, "")
+          .replace(/\s*[|¦│\[\]]+$/, "")
+          .trim();
+        if (!cell) {
+          normalizedCells.push("");
+          continue;
+        }
 
-        // Cột STT đầu dòng có thể bị dính dấu chấm từ đường kẻ: "1." → "1"
         if (colIdx === 0 && /^\d+\.$/.test(cell)) {
           cell = cell.slice(0, -1);
         }
 
         if (mode === "schedule") {
-          // Tách trường hợp mã LHP bị dính liền với tên môn: "1020373.2620.23.15Xửlýánh"
           const glued = cell.match(
             /^([0-9OoIl]{5,9}[.,][0-9OoIl]{2,4}[.,][0-9OoIl]{2}[.,][0-9OoIl]{2})([^\s\t0-9.].+)$/,
           );
           if (glued) {
-            cell = `${repairDutCourseCode(glued[1])}\t${glued[2].trim()}`;
-          } else {
-            cell = repairDutCourseCode(cell);
-            cell = repairScheduleCell(cell);
-            cell = repairWeeksCell(cell);
+            normalizedCells.push(repairDutCourseCode(glued[1]));
+            normalizedCells.push(glued[2].trim());
+            continue;
           }
+          cell = repairDutCourseCode(cell);
+          cell = repairScheduleCell(cell);
+          cell = repairWeeksCell(cell);
         } else {
-          // Chuẩn hóa điểm chữ bị tách dấu +: "B +" → "B+"
           cell = cell.replace(/^([BCD])\s+\+$/i, "$1+");
-          // Chuẩn hóa điểm thập phân dấu phẩy: "8,5" → "8.5"
           if (/^\d{1,2},\d{1,2}$/.test(cell)) {
             cell = cell.replace(",", ".");
           }
         }
-        return cell;
-      });
+        normalizedCells.push(cell);
+      }
 
-      return cells.join("\t").trimEnd();
+      // Bước 2: Sửa lỗi chính tả tiếng Việt theo cột (Column-Aware)
+      if (mode === "schedule") {
+        const codeIdx = normalizedCells.findIndex((c) =>
+          /^\d{5,9}(?:\.[A-Za-z0-9]{1,6}){2,4}$/.test(c),
+        );
+        if (codeIdx !== -1) {
+          // Cột tên lớp học phần: ngay sau Mã LHP
+          if (normalizedCells[codeIdx + 1]) {
+            normalizedCells[codeIdx + 1] = correctVietnameseCourseName(
+              normalizedCells[codeIdx + 1],
+            );
+          }
+          // Cột giảng viên: sau Tên LHP + Số TC
+          if (normalizedCells[codeIdx + 3]) {
+            normalizedCells[codeIdx + 3] = correctVietnameseLecturerName(
+              normalizedCells[codeIdx + 3],
+            );
+          }
+        }
+      } else {
+        // Bảng điểm GPA: tìm cột Mã HP / Mã LHP để sửa cột tên môn ngay sau nó
+        const codeIdx = normalizedCells.findIndex((c) =>
+          /^\d{5,9}(?:\.[A-Za-z0-9]{1,6}){0,4}$/.test(c),
+        );
+        if (codeIdx !== -1 && normalizedCells[codeIdx + 1]) {
+          normalizedCells[codeIdx + 1] = correctVietnameseCourseName(
+            normalizedCells[codeIdx + 1],
+          );
+        }
+      }
+
+      return normalizedCells.join("\t").trimEnd();
     })
     .filter((line) => line.trim().length > 0)
     .join("\n");
