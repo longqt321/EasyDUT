@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
-import Link from "next/link";
-import { ArrowLeft } from "lucide-react";
+import { ThemeProvider } from "@/components/layout/theme-provider";
+import { AppHeader } from "@/components/layout/app-header";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -15,9 +15,9 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Easy DUT - Công cụ tiện ích",
+  title: "Easy DUT — Bộ công cụ tiện ích cho sinh viên Bách Khoa Đà Nẵng",
   description:
-    "Bộ công cụ tiện ích dành cho sinh viên trường Đại học Bách khoa Đà Nẵng",
+    "Phân tích Thời khóa biểu, phát hiện trùng lịch, tính điểm GPA chuẩn DUT và dự báo mục tiêu học tập. 100% xử lý tại trình duyệt.",
 };
 
 export default function RootLayout({
@@ -28,23 +28,14 @@ export default function RootLayout({
   return (
     <html
       lang="vi"
+      suppressHydrationWarning
       className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
     >
-      <body className="min-h-full flex flex-col">
-        {/* Global header navigation */}
-        <header className="sticky top-0 z-40 bg-white/80 backdrop-blur-md border-b border-slate-200">
-          <div className="max-w-7xl mx-auto px-4 h-12 flex items-center gap-3 text-sm">
-            <Link
-              href="/"
-              className="flex items-center gap-1.5 text-slate-500 hover:text-slate-800 transition-colors font-medium"
-            >
-              <ArrowLeft className="size-4" />
-              Easy DUT
-            </Link>
-          </div>
-        </header>
-
-        <main className="flex-1">{children}</main>
+      <body className="min-h-full flex flex-col bg-background text-foreground">
+        <ThemeProvider>
+          <AppHeader />
+          <main className="flex-1">{children}</main>
+        </ThemeProvider>
       </body>
     </html>
   );

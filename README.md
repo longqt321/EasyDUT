@@ -1,36 +1,39 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Easy DUT
 
-## Getting Started
+Bộ công cụ tiện ích mã nguồn mở dành cho sinh viên **Trường Đại học Bách khoa — Đại học Đà Nẵng (DUT)**.  
+100% xử lý trực tiếp tại trình duyệt (Static Export + `localStorage`), không cần đăng nhập và không gửi dữ liệu ra máy chủ.
 
-First, run the development server:
+## Tính năng hiện có
+
+1. **Thời Khóa Biểu Tự Động (`/schedule-parser`)**
+   - Dán trực tiếp bảng kết quả ĐKHP từ `dk.dut.udn.vn` (có hoặc không có tiêu đề, hỗ trợ tên môn nhiều dòng, Chủ nhật, tiết tối 11–12, phòng có khoảng trắng).
+   - Phát hiện **trùng lịch học** theo thứ, tiết và giao nhau về tuần học; hiển thị song song không bao giờ ẩn môn.
+   - Lọc TKB theo từng **Tuần học** và hiển thị **khung giờ chuẩn DUT**.
+   - Giao diện tối ưu riêng cho **Desktop** (CSS Grid) và **Mobile** (Day Agenda theo từng thứ).
+2. **Tính Điểm GPA & Dự Báo Mục Tiêu (`/gpa-calculator`)**
+   - Quy đổi chuẩn thang điểm **10 ↔ 4 & điểm chữ** theo quy chế ĐH Đà Nẵng.
+   - Hỗ trợ cả **nhập tay** lẫn **dán nhanh bảng điểm từ `sv.dut.udn.vn`** (tự gộp môn học cải thiện lấy điểm cao nhất, tự loại trừ GDTC/GDQP khỏi GPA).
+   - **Dự báo điểm mục tiêu**: tính GPA trung bình cần đạt cho số tín chỉ còn lại để chạm bằng Khá / Giỏi / Xuất sắc.
+3. **Sao lưu & Giao diện**
+   - **Xuất / Nhập file JSON** sao lưu toàn bộ dữ liệu Easy DUT.
+   - Hỗ trợ **Light / Dark mode** theo hệ thống hoặc chuyển thủ công.
+
+## Công nghệ sử dụng
+
+- **Next.js 16** (`output: "export"`), **React 19**, **TypeScript 5**
+- **Tailwind CSS v4** + **Radix UI / shadcn/ui** + **next-themes**
+- **PapaParse** cho phân tích dữ liệu TSV
+- **Vitest** cho kiểm thử đơn vị (unit tests)
+
+## Cài đặt & Phát triển
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+npm install
+npm run dev       # Chạy server phát triển tại http://localhost:3000
+npm run test      # Chạy unit tests bằng Vitest
+npm run check     # Kiểm tra toàn diện: typecheck + lint + test + build
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+## Tác giả
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
-
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
-
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Xây dựng và phát triển bởi **Trần Đức Long — 23T_Nhat1**.

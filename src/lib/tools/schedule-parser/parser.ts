@@ -1,85 +1,178 @@
 import Papa from "papaparse";
-import type { Course, ScheduleSlot } from "./types";
+import type {
+  Course,
+  ParseScheduleResult,
+  ParseWarning,
+  ScheduleSlot,
+} from "./types";
 import { assignColors } from "./constants";
 
-/** Pattern mã lớp học phần, ví dụ: "1020413.2610.23.16", "1023920.2610.23.16C" */
-const CODE_PATTERN = "\\d{6,8}\\.\\d{2,4}\\.\\d{2}\\.\\d{2}[A-Za-z]?";
+/** Pattern mã lớp học phần DUT: ví dụ "1020413.2610.23.16", "1023920.2610.23.16C", "1020413.2610.23.Nh1" */
+const CODE_PATTERN = "\\d{5,9}(?:\\.[A-Za-z0-9]{1,6}){2,4}";
 
-/** Dòng bắt đầu 1 môn học: "<TT>\t<Mã LHP>\t..." */
-const ROW_START_REGEX = new RegExp(`^(\\d+)\\t(${CODE_PATTERN})\\t?`);
+/** Dòng bắt đầu môn học có STT: "<TT>\t<Mã LHP>..." */
+const ROW_WITH_TT_REGEX = new RegExp(`^\\s*(\\d+)\\t(${CODE_PATTERN})(?:\\t|$)`);
+
+/** Dòng bắt đầu môn học KHÔNG có STT (người dùng bỏ qua cột TT): "<Mã LHP>\t..." */
+const ROW_WITHOUT_TT_REGEX = new RegExp(`^\\s*(${CODE_PATTERN})(?:\\t|$)`);
+
+/** Nhận diện dòng tiêu đề bảng ĐKHP */
+function isHeaderLine(line: string): boolean {
+  const lower = line.toLowerCase();
+  return (
+    (lower.includes("mã lớp học phần") ||
+      lower.includes("tên lớp học phần") ||
+      lower.includes("thời khóa biểu")) &&
+    !ROW_WITH_TT_REGEX.test(line) &&
+    !ROW_WITHOUT_TT_REGEX.test(line)
+  );
+}
 
 /**
- * Bóc tách thông tin lịch học từ chuỗi "Thời khóa biểu".
- *
- * Hỗ trợ các định dạng:
- * - "Thứ 2: 3-4,E2.404"
- * - "Thứ 4: 6-8,C1.201"
- * - Nhiều buổi cách nhau bằng dấu `;`: "Thứ 3: 9-10,C128; Thứ 5: 9-10,C128"
+ * Bung chuỗi tuần học thành mảng số tuần duy nhất đã sắp xếp.
+ * Hỗ trợ: "1-16", "2-8, 10-16", "1-5;7-12", "3,5,7".
  */
-function parseScheduleString(scheduleStr: string): ScheduleSlot[] {
+export function parseWeeksString(weeksStr: string): number[] {
+  if (!weeksStr?.trim()) return [];
+  const weekSet = new Set<number>();
+  const parts = weeksStr.split(/[,;]+/);
+
+  for (const rawPart of parts) {
+    const part = rawPart.trim();
+    if (!part) continue;
+
+    const rangeMatch = part.match(/^(\d+)\s*-\s*(\d+)$/);
+    if (rangeMatch) {
+      const start = parseInt(rangeMatch[1], 10);
+      const end = parseInt(rangeMatch[2], 10);
+      if (start >= 1 && end >= start && end <= 52) {
+        for (let w = start; w <= end; w++) {
+          weekSet.add(w);
+        }
+      }
+      continue;
+    }
+
+    const singleMatch = part.match(/^(\d+)$/);
+    if (singleMatch) {
+      const w = parseInt(singleMatch[1], 10);
+      if (w >= 1 && w <= 52) weekSet.add(w);
+    }
+  }
+
+  return Array.from(weekSet).sort((a, b) => a - b);
+}
+
+/**
+ * Bóc tách thông tin các buổi học từ chuỗi "Thời khóa biểu".
+ *
+ * Hỗ trợ:
+ * - "Thứ 2: 3-4,E2.404"
+ * - "Thứ 4: 6-8, Khu C" (phòng có khoảng trắng)
+ * - "Chủ nhật: 1-3,C1.201" hoặc "CN: 1-3,Online"
+ * - Nhiều buổi cách nhau bằng `;`: "Thứ 3: 9-10,C128; Thứ 5: 9-10,C128"
+ */
+export function parseScheduleString(scheduleStr: string): ScheduleSlot[] {
   if (!scheduleStr?.trim()) return [];
 
   const slots: ScheduleSlot[] = [];
-  // Regex lấy thông tin từng buổi học
-  const schedRegex = /Thứ\s*(\d+):\s*(\d+)-(\d+),\s*([^\s;]+)/g;
-  let match: RegExpExecArray | null;
+  const segments = scheduleStr.split(";");
 
-  while ((match = schedRegex.exec(scheduleStr)) !== null) {
-    slots.push({
-      day: parseInt(match[1], 10),
-      startPeriod: parseInt(match[2], 10),
-      endPeriod: parseInt(match[3], 10),
-      room: match[4],
-    });
+  for (const segment of segments) {
+    const cleaned = segment.trim();
+    if (!cleaned) continue;
+
+    const match = cleaned.match(
+      /^(?:Thứ\s*([2-7])|(Chủ\s*nhật|CN))\s*:\s*(\d+)\s*-\s*(\d+)\s*,\s*(.+)$/i,
+    );
+    if (!match) continue;
+
+    const day = match[2] ? 8 : parseInt(match[1], 10);
+    const startPeriod = parseInt(match[3], 10);
+    const endPeriod = parseInt(match[4], 10);
+    const room = match[5].trim();
+
+    if (
+      day >= 2 &&
+      day <= 8 &&
+      startPeriod >= 1 &&
+      endPeriod >= startPeriod &&
+      endPeriod <= 14 &&
+      room.length > 0
+    ) {
+      slots.push({ day, startPeriod, endPeriod, room });
+    }
   }
 
   return slots;
 }
 
-/**
- * Gom các dòng thô thành từng "block" theo mã lớp học phần.
- *
- * Trang ĐKHP khi copy ra thường bị ngắt dòng giữa cột "Mã LHP" và "Tên LHP"
- * (do ô "Tên LHP" xuống dòng), nên 1 môn học có thể chiếm 1 hoặc nhiều dòng
- * vật lý. Vì vậy không thể dựa vào số dòng cố định (ví dụ luôn 3 dòng/môn) —
- * mã LHP mới là mốc đáng tin cậy để xác định ranh giới giữa các môn.
- */
-function groupIntoBlocks(dataLines: string[]): string[][] {
-  const blocks: string[][] = [];
-
-  for (const line of dataLines) {
-    if (ROW_START_REGEX.test(line)) {
-      blocks.push([line]);
-    } else if (blocks.length > 0) {
-      blocks[blocks.length - 1].push(line);
-    }
-    // Dòng không khớp và chưa có block nào phía trước → bỏ qua (rác/đầu file).
+function matchCourseStart(
+  line: string,
+): { tt: number | null; code: string; rest: string } | null {
+  const withTt = line.match(ROW_WITH_TT_REGEX);
+  if (withTt) {
+    return {
+      tt: parseInt(withTt[1], 10),
+      code: withTt[2],
+      rest: line.slice(withTt[0].length),
+    };
   }
-
-  return blocks;
+  const withoutTt = line.match(ROW_WITHOUT_TT_REGEX);
+  if (withoutTt) {
+    return {
+      tt: null,
+      code: withoutTt[1],
+      rest: line.slice(withoutTt[0].length),
+    };
+  }
+  return null;
 }
 
 /**
- * Parse 1 block (1 môn học) thành đối tượng Course.
- *
- * Dùng papaparse để tách các cột theo tab thay vì String.split() thủ công,
- * vì papaparse xử lý các trường hợp biên (trường trống liên tiếp, ...) đúng chuẩn.
+ * Tìm cột trạng thái đăng ký từ các cột còn lại (vị trí có thể lệch tùy năm/cổng SV).
  */
-function parseCourseBlock(blockLines: string[]): Course | null {
+function extractStatus(values: string[]): string {
+  for (let i = 5; i < values.length; i++) {
+    const val = (values[i] ?? "").trim();
+    if (!val) continue;
+    if (
+      /thành công|dự bị|chờ|đã hủy|hủy đk|không thành công|đăng ký/i.test(val)
+    ) {
+      return val;
+    }
+  }
+  return "";
+}
+
+function parseCourseBlock(
+  blockLines: string[],
+  fallbackId: number,
+  warnings: ParseWarning[],
+): Course | null {
   const [firstLine, ...restLines] = blockLines;
-  const match = firstLine.match(ROW_START_REGEX);
-  if (!match) return null;
+  const header = matchCourseStart(firstLine);
+  if (!header) return null;
 
-  const tt = parseInt(match[1], 10);
-  const code = match[2];
-  const restOfFirstLine = firstLine.slice(match[0].length);
-
-  // Ghép phần còn lại của dòng đầu + các dòng tràn (nếu tên môn bị xuống dòng)
-  // thành 1 dòng TSV duy nhất: {Tên LHP}\t{T.Chỉ}\t{Giảng viên}\t{TKB}\t...
-  const tsvRest =
-    restLines.length > 0
-      ? `${restOfFirstLine}${restLines.slice(0, -1).join(" ")}\t${restLines[restLines.length - 1]}`
-      : restOfFirstLine;
+  let tsvRest: string;
+  if (restLines.length === 0) {
+    tsvRest = header.rest;
+  } else {
+    // Tìm dòng chứa các cột TSV tiếp theo (bắt đầu bằng số tín chỉ hoặc có nhiều tab)
+    const tabLineIdx = restLines.findIndex((l) => l.includes("\t"));
+    if (tabLineIdx === -1) {
+      // Không có dòng nào chứa tab → nối toàn bộ làm tên môn
+      tsvRest = [header.rest, ...restLines].filter(Boolean).join(" ").trim();
+    } else {
+      const nameParts = [
+        header.rest.trim(),
+        ...restLines.slice(0, tabLineIdx).map((l) => l.trim()),
+      ].filter(Boolean);
+      const trailing = restLines.slice(tabLineIdx).join(" ");
+      tsvRest =
+        nameParts.length > 0 ? `${nameParts.join(" ")}\t${trailing}` : trailing;
+    }
+  }
 
   const parsed = Papa.parse<string[]>(tsvRest, {
     delimiter: "\t",
@@ -88,38 +181,95 @@ function parseCourseBlock(blockLines: string[]): Course | null {
   const values = parsed.data[0] ?? [];
 
   const name = (values[0] ?? "").trim();
-  const credits = parseInt(values[1], 10) || 0;
+  const creditsRaw = (values[1] ?? "").trim();
+  const credits = Number.isFinite(parseFloat(creditsRaw))
+    ? parseFloat(creditsRaw)
+    : 0;
   const lecturer = (values[2] ?? "").trim();
-  const scheduleStr = values[3] ?? "";
+  const scheduleStr = (values[3] ?? "").trim();
+  const weeksRaw = (values[4] ?? "").trim();
+  const status = extractStatus(values);
+
+  if (!name) {
+    warnings.push({
+      message: `Mã LHP ${header.code} thiếu tên môn học — hãy kiểm tra lại dữ liệu dán.`,
+      raw: firstLine,
+    });
+  }
+
+  const schedules = parseScheduleString(scheduleStr);
+  if (scheduleStr && schedules.length === 0) {
+    warnings.push({
+      message: `Không đọc được lịch học "${scheduleStr}" của môn ${name || header.code}.`,
+      raw: scheduleStr,
+    });
+  }
 
   return {
-    id: isNaN(tt) ? -1 : tt,
-    code,
-    name,
+    id: header.tt ?? fallbackId,
+    code: header.code,
+    name: name || header.code,
     credits,
     lecturer,
-    schedules: parseScheduleString(scheduleStr),
-    color: "", // sẽ gán sau
+    schedules,
+    weeks: parseWeeksString(weeksRaw),
+    weeksRaw,
+    status,
+    color: "",
   };
 }
 
 /**
- * Parse dữ liệu thô từ trang ĐKHP thành danh sách môn học.
- *
- * Dùng mã lớp học phần làm mốc để tách từng môn (mỗi mã LHP chỉ xuất hiện
- * đúng 1 lần), thay vì đoán định dạng theo số dòng — cách này chịu được cả
- * trường hợp tên môn nằm cùng dòng với mã LHP hoặc bị xuống dòng riêng.
+ * Parse dữ liệu thô từ trang ĐKHP DUT thành danh sách môn học + cảnh báo chi tiết.
+ * Chịu được: có/không có header, xuống dòng Windows (\r\n), có/không có cột TT, tên môn bị ngắt nhiều dòng.
  */
-export function parseScheduleText(text: string): Course[] {
-  if (!text?.trim()) return [];
+export function parseScheduleText(text: string): ParseScheduleResult {
+  if (!text?.trim()) {
+    return { courses: [], warnings: [], skippedLines: 0 };
+  }
 
-  // Bỏ dòng header (dòng đầu tiên luôn là tiêu đề cột) và dòng rỗng.
-  const dataLines = text.split("\n").slice(1).filter((l) => l.length > 0);
+  const normalized = text.replace(/\r\n?/g, "\n");
+  const lines = normalized
+    .split("\n")
+    .map((l) => l.replace(/\s+$/, ""))
+    .filter((l) => l.trim().length > 0);
 
-  const blocks = groupIntoBlocks(dataLines);
-  const courses = blocks
-    .map(parseCourseBlock)
-    .filter((c): c is Course => c !== null);
+  const blocks: string[][] = [];
+  let skippedLines = 0;
 
-  return assignColors(courses);
+  for (const line of lines) {
+    if (isHeaderLine(line)) {
+      continue;
+    }
+    if (matchCourseStart(line)) {
+      blocks.push([line]);
+    } else if (blocks.length > 0) {
+      blocks[blocks.length - 1].push(line);
+    } else {
+      skippedLines++;
+    }
+  }
+
+  const warnings: ParseWarning[] = [];
+  const courses: Course[] = [];
+
+  blocks.forEach((block, idx) => {
+    const course = parseCourseBlock(block, idx + 1, warnings);
+    if (course) {
+      courses.push(course);
+    }
+  });
+
+  if (courses.length === 0 && lines.length > 0) {
+    warnings.push({
+      message:
+        "Không tìm thấy mã lớp học phần DUT hợp lệ. Hãy chắc chắn bạn đã copy từ bảng kết quả ĐKHP.",
+    });
+  }
+
+  return {
+    courses: assignColors(courses),
+    warnings,
+    skippedLines,
+  };
 }

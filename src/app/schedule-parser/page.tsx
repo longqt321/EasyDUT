@@ -1,197 +1,359 @@
 "use client";
 
-import { useState, useCallback } from "react";
-import { Calendar, FileText, HelpCircle, Trash2, Zap } from "lucide-react";
-import * as Tabs from "@radix-ui/react-tabs";
-import * as Tooltip from "@radix-ui/react-tooltip";
-import { Card, CardContent } from "@/components/shared/ui/card";
-import { Badge } from "@/components/shared/ui/badge";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  AlertTriangle,
+  Calendar,
+  FileText,
+  Filter,
+  Sparkles,
+  Trash2,
+  Zap,
+} from "lucide-react";
+import { Card, CardContent } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
+import { Alert } from "@/components/ui/alert";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { parseScheduleText } from "@/lib/tools/schedule-parser/parser";
-import { SCHEDULE_INPUT_PLACEHOLDER } from "@/lib/tools/schedule-parser/constants";
-import type { Course } from "@/lib/tools/schedule-parser/types";
+import {
+  detectScheduleConflicts,
+  filterCoursesByWeek,
+  getAvailableWeeks,
+} from "@/lib/tools/schedule-parser/schedule-engine";
+import {
+  SCHEDULE_SAMPLE_DATA,
+  getDayLabel,
+} from "@/lib/tools/schedule-parser/constants";
+import type {
+  Course,
+  ParseWarning,
+} from "@/lib/tools/schedule-parser/types";
+import {
+  STORAGE_CHANGE_EVENT,
+  STORAGE_KEYS,
+  readStorage,
+  removeStorage,
+  writeStorage,
+} from "@/lib/shared/storage";
 import { ScheduleGrid } from "./_components/schedule-grid";
+import { ScheduleMobileAgenda } from "./_components/schedule-mobile-agenda";
 import { ScheduleTable } from "./_components/schedule-table";
-import { CopyButton } from "@/components/shared/ui/copy-button";
+import { ScheduleHelpDialog } from "./_components/help-dialog";
+
+interface StoredSchedule {
+  rawText: string;
+  courses: Course[];
+  updatedAt: string;
+}
 
 export default function ScheduleParserPage() {
-  const SCRIPT_CODE = `copy(Array.from(document.querySelector('table').querySelectorAll('tbody tr, thead tr')).map(row => Array.from(row.querySelectorAll('th, td')).map(cell => cell.innerText.replace(/\\n+/g, ' ').trim()).join('\\t')).join('\\n')); console.log("✅ Đã sao chép bảng đăng ký học phần!");`;
   const [rawText, setRawText] = useState("");
   const [courses, setCourses] = useState<Course[]>([]);
+  const [warnings, setWarnings] = useState<ParseWarning[]>([]);
+  const [selectedWeek, setSelectedWeek] = useState<string>("all");
+
+  // Load saved schedule from localStorage on mount & backup restore
+  useEffect(() => {
+    const hydrate = () => {
+      const saved = readStorage<StoredSchedule | null>(
+        STORAGE_KEYS.schedule,
+        null,
+      );
+      if (saved && Array.isArray(saved.courses)) {
+        setRawText(saved.rawText ?? "");
+        setCourses(saved.courses);
+      }
+    };
+    hydrate();
+    window.addEventListener(STORAGE_CHANGE_EVENT, hydrate);
+    return () => window.removeEventListener(STORAGE_CHANGE_EVENT, hydrate);
+  }, []);
+
+  const runParse = useCallback((text: string) => {
+    const result = parseScheduleText(text);
+    setCourses(result.courses);
+    setWarnings(result.warnings);
+    setSelectedWeek("all");
+    if (result.courses.length > 0) {
+      writeStorage<StoredSchedule>(STORAGE_KEYS.schedule, {
+        rawText: text,
+        courses: result.courses,
+        updatedAt: new Date().toISOString(),
+      });
+    }
+  }, []);
 
   const handleParse = useCallback(() => {
-    const parsed = parseScheduleText(rawText);
-    setCourses(parsed);
-  }, [rawText]);
+    runParse(rawText);
+  }, [rawText, runParse]);
+
+  const handleLoadSample = useCallback(() => {
+    setRawText(SCHEDULE_SAMPLE_DATA);
+    runParse(SCHEDULE_SAMPLE_DATA);
+  }, [runParse]);
 
   const handleClear = useCallback(() => {
     setRawText("");
     setCourses([]);
+    setWarnings([]);
+    setSelectedWeek("all");
+    removeStorage(STORAGE_KEYS.schedule);
   }, []);
 
-  const totalCredits = courses.reduce((sum, c) => sum + c.credits, 0);
+  const availableWeeks = useMemo(() => getAvailableWeeks(courses), [courses]);
+  const weekNumber =
+    selectedWeek === "all" ? null : parseInt(selectedWeek, 10);
+
+  const visibleCourses = useMemo(
+    () => filterCoursesByWeek(courses, weekNumber),
+    [courses, weekNumber],
+  );
+
+  const conflicts = useMemo(
+    () => detectScheduleConflicts(courses, weekNumber),
+    [courses, weekNumber],
+  );
+
+  const totalCredits = useMemo(
+    () => courses.reduce((sum, c) => sum + c.credits, 0),
+    [courses],
+  );
 
   return (
-    <div className="min-h-screen bg-slate-50 p-4 md:p-8 font-sans text-slate-800">
-      <div className="max-w-7xl mx-auto space-y-6">
-        {/* Header */}
-        <Card>
-          <CardContent className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-            <div>
-              <h1 className="text-2xl font-bold text-slate-900 flex items-center gap-2">
-                <Calendar className="size-6 text-blue-600" />
-                Trình Parse &amp; Thời Khóa Biểu Tự Động
-              </h1>
-              <p className="text-slate-500 text-sm mt-1">
-                Dán thông tin đăng ký lớp học phần để chuyển thành thời khóa
-                biểu trực quan.
-              </p>
-            </div>
-            <div className="flex gap-3">
-              <div className="bg-blue-50 border border-blue-200 px-4 py-2 rounded-xl text-center">
-                <span className="block text-xs font-semibold text-blue-600 uppercase">
-                  Tổng số môn
-                </span>
-                <span className="text-lg font-bold text-blue-900">
-                  {courses.length}
-                </span>
-              </div>
-              <div className="bg-emerald-50 border border-emerald-200 px-4 py-2 rounded-xl text-center">
-                <span className="block text-xs font-semibold text-emerald-600 uppercase">
-                  Tổng tín chỉ
-                </span>
-                <span className="text-lg font-bold text-emerald-900">
-                  {totalCredits}
-                </span>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
+    <div className="mx-auto max-w-7xl px-4 py-6 md:py-8 space-y-6">
+      {/* Header Bento Card */}
+      <Card>
+        <CardContent className="p-5 sm:p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div>
+            <h1 className="text-xl sm:text-2xl font-bold text-foreground flex items-center gap-2.5">
+              <Calendar className="size-6 text-primary shrink-0" />
+              Trình Parse &amp; Thời Khóa Biểu Tự Động
+            </h1>
+            <p className="text-muted-foreground text-sm mt-1">
+              Dán bảng kết quả ĐKHP DUT để tạo TKB theo tuần, xem khung giờ
+              chuẩn và phát hiện trùng tiết ngay lập tức.
+            </p>
+          </div>
 
-        {/* Input area */}
-        <Card>
-          <CardContent className="space-y-4">
-            <Tooltip.Provider delayDuration={200}>
-              <div className="flex items-center gap-2">
-                <label className="flex items-center gap-2 text-sm font-semibold text-slate-700">
-                  <FileText className="size-4" />
-                  Dán dữ liệu thô vào đây:
-                </label>
-                <Tooltip.Root>
-                  <Tooltip.Trigger asChild>
-                    <button
-                      type="button"
-                      className="text-slate-400 hover:text-slate-600 transition"
-                      aria-label="Hướng dẫn định dạng dữ liệu"
-                    >
-                      <HelpCircle className="size-4" />
-                    </button>
-                  </Tooltip.Trigger>
-                  <Tooltip.Portal>
-                    <Tooltip.Content
-                      sideOffset={6}
-                      className="max-w-sm rounded-lg bg-slate-900 text-white text-xs px-3 py-2 shadow-lg leading-relaxed whitespace-pre-line"
-                    >
-                      Mở trang Đăng ký học phần (ĐKHP), bôi đen toàn bộ bảng kết
-                      quả đăng ký (kể cả dòng tiêu đề) rồi copy-paste nguyên văn
-                      vào ô bên dưới. Không cần chỉnh sửa gì thêm. Nếu không thể
-                      chạy hãy copy đoạn mã này vào Console của trình duyệt (F12
-                      → Console) và nhấn Enter, sau đó thử lại
-                      <code className="block mt-1 p-2 bg-slate-800 text-slate-200 rounded text-[11px] font-mono whitespace-pre overflow-x-auto">
-                        {SCRIPT_CODE}
-                      </code>
-                      <CopyButton content={SCRIPT_CODE} />
-                      <span className="block mt-2">
-                        Nếu vẫn không được, hãy liên hệ tác giả để được hỗ trợ.
-                      </span>
-                      <Tooltip.Arrow className="fill-slate-900" />
-                    </Tooltip.Content>
-                  </Tooltip.Portal>
-                </Tooltip.Root>
-              </div>
-            </Tooltip.Provider>
-            <textarea
-              rows={5}
-              value={rawText}
-              onChange={(e) => setRawText(e.target.value)}
-              placeholder={SCHEDULE_INPUT_PLACEHOLDER}
-              className="w-full p-3 font-mono text-xs bg-slate-50 border border-slate-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:outline-none transition resize-y placeholder:text-slate-400"
-            />
-
-            <div className="flex flex-wrap gap-3 justify-between items-center">
-              <button
-                onClick={handleParse}
-                className="px-6 py-2.5 text-sm font-bold text-white bg-blue-600 hover:bg-blue-700 active:scale-95 rounded-xl shadow-md transition flex items-center gap-2"
+          <div className="grid grid-cols-3 gap-2.5 sm:gap-3 shrink-0">
+            <div className="rounded-xl border border-primary/20 bg-primary/5 px-3.5 py-2 text-center">
+              <span className="block text-[11px] font-semibold text-primary uppercase">
+                Số môn
+              </span>
+              <span className="text-lg font-bold text-foreground">
+                {courses.length}
+              </span>
+            </div>
+            <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/5 px-3.5 py-2 text-center">
+              <span className="block text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 uppercase">
+                Tín chỉ
+              </span>
+              <span className="text-lg font-bold text-foreground">
+                {totalCredits}
+              </span>
+            </div>
+            <div
+              className={`rounded-xl border px-3.5 py-2 text-center ${
+                conflicts.length > 0
+                  ? "border-rose-500/30 bg-rose-500/10"
+                  : "border-border bg-muted/50"
+              }`}
+            >
+              <span
+                className={`block text-[11px] font-semibold uppercase ${
+                  conflicts.length > 0
+                    ? "text-rose-600 dark:text-rose-400"
+                    : "text-muted-foreground"
+                }`}
               >
-                <Zap className="size-4" />
-                Xử lý &amp; Tạo Thời Khóa Biểu
-              </button>
+                Trùng lịch
+              </span>
+              <span className="text-lg font-bold text-foreground">
+                {conflicts.length}
+              </span>
+            </div>
+          </div>
+        </CardContent>
+      </Card>
 
-              <button
+      {/* Input Card */}
+      <Card>
+        <CardContent className="p-5 sm:p-6 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label
+              htmlFor="schedule-raw-input"
+              className="flex items-center gap-2 text-sm font-semibold text-foreground"
+            >
+              <FileText className="size-4 text-primary" />
+              Dán dữ liệu từ trang ĐKHP
+            </label>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={handleLoadSample}
+              >
+                <Sparkles className="size-3.5" />
+                Dùng dữ liệu mẫu
+              </Button>
+              <ScheduleHelpDialog />
+            </div>
+          </div>
+
+          <Textarea
+            id="schedule-raw-input"
+            rows={5}
+            value={rawText}
+            onChange={(e) => setRawText(e.target.value)}
+            placeholder={SCHEDULE_SAMPLE_DATA}
+            className="font-mono text-xs resize-y"
+          />
+
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <Button type="button" size="lg" onClick={handleParse}>
+              <Zap className="size-4" />
+              Xử lý &amp; Tạo Thời Khóa Biểu
+            </Button>
+
+            {(rawText || courses.length > 0) && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
                 onClick={handleClear}
-                className="px-4 py-2 text-xs font-medium text-rose-600 bg-rose-50 hover:bg-rose-100 rounded-lg transition flex items-center gap-1"
+                className="text-rose-600 hover:text-rose-700 dark:text-rose-400"
               >
-                <Trash2 className="size-3" />
+                <Trash2 className="size-3.5" />
                 Xóa dữ liệu
-              </button>
+              </Button>
+            )}
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* Parser Warnings */}
+      {warnings.length > 0 && (
+        <Alert variant="warning">
+          <AlertTriangle className="size-4 shrink-0 mt-0.5" />
+          <div className="space-y-1">
+            <p className="font-semibold">Lưu ý khi phân tích dữ liệu:</p>
+            <ul className="list-disc pl-4 space-y-0.5 text-xs">
+              {warnings.map((w, idx) => (
+                <li key={idx}>{w.message}</li>
+              ))}
+            </ul>
+          </div>
+        </Alert>
+      )}
+
+      {/* Conflict Alert */}
+      {conflicts.length > 0 && (
+        <Alert variant="destructive">
+          <AlertTriangle className="size-4 shrink-0 mt-0.5" />
+          <div className="space-y-1">
+            <p className="font-semibold">
+              Phát hiện {conflicts.length} cặp môn trùng lịch học:
+            </p>
+            <ul className="list-disc pl-4 space-y-0.5 text-xs">
+              {conflicts.map((cf, idx) => (
+                <li key={idx}>
+                  <strong>{cf.courses[0].name}</strong> trùng với{" "}
+                  <strong>{cf.courses[1].name}</strong> vào{" "}
+                  {getDayLabel(cf.day)} (Tiết {cf.startPeriod}–{cf.endPeriod})
+                  {cf.sharedWeeks.length > 0
+                    ? ` · Tuần trùng: ${cf.sharedWeeks.join(", ")}`
+                    : ""}
+                </li>
+              ))}
+            </ul>
+          </div>
+        </Alert>
+      )}
+
+      {/* Tabs & Week Filter */}
+      <Tabs defaultValue="grid" className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <TabsList>
+            <TabsTrigger value="grid">
+              <Calendar className="size-4" />
+              Lịch Thời Khóa Biểu
+            </TabsTrigger>
+            <TabsTrigger value="table">
+              <FileText className="size-4" />
+              Danh Sách Môn Học
+              <Badge variant="default" className="ml-0.5">
+                {visibleCourses.length}
+              </Badge>
+            </TabsTrigger>
+          </TabsList>
+
+          {availableWeeks.length > 0 && (
+            <div className="flex items-center gap-2">
+              <Filter className="size-4 text-muted-foreground" />
+              <Select value={selectedWeek} onValueChange={setSelectedWeek}>
+                <SelectTrigger className="w-40" aria-label="Lọc theo tuần học">
+                  <SelectValue placeholder="Tất cả tuần" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">Tất cả tuần</SelectItem>
+                  {availableWeeks.map((w) => (
+                    <SelectItem key={w} value={String(w)}>
+                      Tuần {w}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
-          </CardContent>
-        </Card>
+          )}
+        </div>
 
-        {/* Tabs: Grid view / Table view */}
-        <Tabs.Root defaultValue="grid" className="space-y-4">
-          <Tabs.List className="flex border-b border-slate-200">
-            <Tabs.Trigger
-              value="grid"
-              className="px-5 py-3 font-medium text-sm border-b-2 transition data-[state=active]:border-blue-600 data-[state=active]:text-blue-600 data-[state=inactive]:border-transparent data-[state=inactive]:text-slate-500 data-[state=inactive]:hover:text-slate-700"
-            >
-              <span className="flex items-center gap-2">
-                <Calendar className="size-4" />
-                Lịch Thời Khóa Biểu
-              </span>
-            </Tabs.Trigger>
-            <Tabs.Trigger
-              value="table"
-              className="px-5 py-3 font-medium text-sm border-b-2 transition data-[state=active]:border-blue-600 data-[state=active]:text-blue-600 data-[state=inactive]:border-transparent data-[state=inactive]:text-slate-500 data-[state=inactive]:hover:text-slate-700"
-            >
-              <span className="flex items-center gap-2">
-                <FileText className="size-4" />
-                Danh Sách Môn Học
-                <Badge variant="blue">{courses.length}</Badge>
-              </span>
-            </Tabs.Trigger>
-          </Tabs.List>
+        <TabsContent value="grid">
+          {visibleCourses.length > 0 ? (
+            <>
+              <ScheduleGrid courses={visibleCourses} conflicts={conflicts} />
+              <ScheduleMobileAgenda
+                courses={visibleCourses}
+                conflicts={conflicts}
+              />
+            </>
+          ) : (
+            <EmptyScheduleState hasCourses={courses.length > 0} />
+          )}
+        </TabsContent>
 
-          <Tabs.Content value="grid">
-            {courses.length > 0 ? (
-              <ScheduleGrid courses={courses} />
-            ) : (
-              <Card>
-                <CardContent className="py-12 text-center text-slate-400">
-                  <Calendar className="size-12 mx-auto mb-3 opacity-50" />
-                  <p>
-                    Chưa có dữ liệu. Hãy dán dữ liệu và nhấn &quot;Xử lý&quot;.
-                  </p>
-                </CardContent>
-              </Card>
-            )}
-          </Tabs.Content>
-
-          <Tabs.Content value="table">
-            {courses.length > 0 ? (
-              <ScheduleTable courses={courses} />
-            ) : (
-              <Card>
-                <CardContent className="py-12 text-center text-slate-400">
-                  <FileText className="size-12 mx-auto mb-3 opacity-50" />
-                  <p>
-                    Chưa có dữ liệu. Hãy dán dữ liệu và nhấn &quot;Xử lý&quot;.
-                  </p>
-                </CardContent>
-              </Card>
-            )}
-          </Tabs.Content>
-        </Tabs.Root>
-      </div>
+        <TabsContent value="table">
+          {visibleCourses.length > 0 ? (
+            <ScheduleTable courses={visibleCourses} />
+          ) : (
+            <EmptyScheduleState hasCourses={courses.length > 0} />
+          )}
+        </TabsContent>
+      </Tabs>
     </div>
+  );
+}
+
+function EmptyScheduleState({ hasCourses }: { hasCourses: boolean }) {
+  return (
+    <Card>
+      <CardContent className="py-12 text-center text-muted-foreground space-y-2">
+        <Calendar className="size-10 mx-auto opacity-40" />
+        <p className="text-sm">
+          {hasCourses
+            ? "Không có môn học nào diễn ra trong tuần đã chọn."
+            : 'Chưa có dữ liệu. Dán bảng ĐKHP ở trên hoặc bấm "Dùng dữ liệu mẫu" để xem thử.'}
+        </p>
+      </CardContent>
+    </Card>
   );
 }
