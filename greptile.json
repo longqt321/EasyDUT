@@ -1,0 +1,8 @@
+{
+  "strictness": 2,
+  "commentTypes": ["logic", "syntax", "style"],
+  "autoReview": ["open", "push"],
+  "triggerOnDrafts": false,
+  "excludeAuthors": ["dependabot[bot]", "renovate[bot]"],
+  "ignorePatterns": "package-lock.json\npnpm-lock.yaml\nyarn.lock\ndist/**\nbuild/**\n.next/**\nnode_modules/**\n"
+}
