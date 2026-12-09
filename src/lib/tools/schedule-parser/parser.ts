@@ -10,8 +10,8 @@ import { assignColors } from "./constants";
 /** Pattern mã lớp học phần DUT: ví dụ "1020413.2610.23.16", "1023920.2610.23.16C", "1020413.2610.23.Nh1" */
 const CODE_PATTERN = "\\d{5,9}(?:\\.[A-Za-z0-9]{1,6}){2,4}";
 
-/** Dòng bắt đầu môn học có STT: "<TT>\t<Mã LHP>..." */
-const ROW_WITH_TT_REGEX = new RegExp(`^\\s*(\\d+)\\t(${CODE_PATTERN})(?:\\t|$)`);
+/** Dòng bắt đầu môn học có STT (hỗ trợ cả "1." sau OCR): "<TT>\t<Mã LHP>..." */
+const ROW_WITH_TT_REGEX = new RegExp(`^\\s*(\\d+)\\.?\\t(${CODE_PATTERN})(?:\\t|$)`);
 
 /** Dòng bắt đầu môn học KHÔNG có STT (người dùng bỏ qua cột TT): "<Mã LHP>\t..." */
 const ROW_WITHOUT_TT_REGEX = new RegExp(`^\\s*(${CODE_PATTERN})(?:\\t|$)`);
@@ -185,9 +185,9 @@ function parseCourseBlock(
   const credits = Number.isFinite(parseFloat(creditsRaw))
     ? parseFloat(creditsRaw)
     : 0;
-  const lecturer = (values[2] ?? "").trim();
-  const scheduleStr = (values[3] ?? "").trim();
-  const weeksRaw = (values[4] ?? "").trim();
+  let lecturer = (values[2] ?? "").trim();
+  let scheduleStr = (values[3] ?? "").trim();
+  let weeksRaw = (values[4] ?? "").trim();
   const status = extractStatus(values);
 
   if (!name) {
@@ -197,7 +197,42 @@ function parseCourseBlock(
     });
   }
 
-  const schedules = parseScheduleString(scheduleStr);
+  let schedules = parseScheduleString(scheduleStr);
+
+  // Fallback chịu lệch cột (thường gặp khi OCR chèn thêm tab trong tên giảng viên):
+  // Quét phần còn lại của dòng để tìm đúng cụm "Thứ X: Y-Z,Phòng" và cột tuần học.
+  if (schedules.length === 0) {
+    const tailJoined = values.slice(2).join("\t");
+    const schedMatch = tailJoined.match(
+      /((?:Thứ\s*[2-7]|Chủ\s*nhật|CN)\s*:\s*\d+\s*-\s*\d+\s*,\s*[^;\t]+(?:\s*;\s*(?:Thứ\s*[2-7]|Chủ\s*nhật|CN)\s*:\s*\d+\s*-\s*\d+\s*,\s*[^;\t]+)*)/i,
+    );
+    if (schedMatch) {
+      const recovered = parseScheduleString(schedMatch[1]);
+      if (recovered.length > 0) {
+        scheduleStr = schedMatch[1].trim();
+        schedules = recovered;
+
+        const beforeSched = tailJoined
+          .slice(0, schedMatch.index ?? 0)
+          .replace(/\t+/g, " ")
+          .trim();
+        if (beforeSched) {
+          lecturer = beforeSched;
+        }
+
+        const afterSched = tailJoined
+          .slice((schedMatch.index ?? 0) + schedMatch[0].length)
+          .trim();
+        const weeksMatch = afterSched.match(
+          /\b(\d{1,2}\s*-\s*\d{1,2}(?:\s*[;,]\s*\d{1,2}\s*-\s*\d{1,2})*)\b/,
+        );
+        if (weeksMatch) {
+          weeksRaw = weeksMatch[1].trim();
+        }
+      }
+    }
+  }
+
   if (scheduleStr && schedules.length === 0) {
     warnings.push({
       message: `Không đọc được lịch học "${scheduleStr}" của môn ${name || header.code}.`,

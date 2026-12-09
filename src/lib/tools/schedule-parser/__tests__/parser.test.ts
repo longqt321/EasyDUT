@@ -67,6 +67,19 @@ describe("parseScheduleText", () => {
     expect(result.courses[0].name).toBe("Kiểm thử phần mềm");
   });
 
+  it("recovers schedule and weeks even when OCR inserts an extra tab inside lecturer name", () => {
+    const shifted =
+      "4.\t1023980.2620.23.15\tXử lý ngôn ngữ tự nhiên\t3\tĐặng\tNgọc Nguyên Thịnh\tThứ 5: 3-5,H305\t22-25;29-40\tĐK thành công";
+    const result = parseScheduleText(shifted);
+    expect(result.warnings).toEqual([]);
+    expect(result.courses).toHaveLength(1);
+    expect(result.courses[0].lecturer).toBe("Đặng Ngọc Nguyên Thịnh");
+    expect(result.courses[0].schedules).toEqual([
+      { day: 5, startPeriod: 3, endPeriod: 5, room: "H305" },
+    ]);
+    expect(result.courses[0].weeksRaw).toBe("22-25;29-40");
+  });
+
   it("returns warning when input has no valid DUT course codes", () => {
     const result = parseScheduleText("dữ liệu rác không hợp lệ");
     expect(result.courses).toHaveLength(0);

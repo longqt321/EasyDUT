@@ -15,7 +15,10 @@ function median(values: number[], fallback: number): number {
  * Tái dựng bảng TSV từ tập các Word Bounding Boxes của Tesseract.
  * Gom từ theo trục Y thành dòng, và chèn `\t` khi khoảng cách ngang giữa 2 từ vượt ngưỡng cột.
  */
-export function reconstructTableFromBoxes(words: WordBox[]): {
+export function reconstructTableFromBoxes(
+  words: WordBox[],
+  columnBoundaries: number[] = [],
+): {
   tsv: string;
   confidence: number;
   lowConfidenceLines: LowConfidenceLine[];
@@ -73,7 +76,20 @@ export function reconstructTableFromBoxes(words: WordBox[]): {
       const curr = sortedWords[i];
       const gap = curr.x0 - prev.x1;
 
-      if (gap >= colGapThreshold) {
+      const prevCenterX = (prev.x0 + prev.x1) / 2;
+      const currCenterX = (curr.x0 + curr.x1) / 2;
+      const crossesGridline =
+        columnBoundaries.length >= 3 &&
+        columnBoundaries.some((bx) => bx > prevCenterX && bx < currCenterX);
+
+      // Nếu đã phát hiện đường kẻ bảng chuẩn thì chỉ tách cột khi băng qua đường kẻ
+      // (tránh tách nhầm khoảng trắng bên trong tên giảng viên/tên môn).
+      const shouldSplitColumn =
+        columnBoundaries.length >= 3
+          ? crossesGridline
+          : gap >= colGapThreshold;
+
+      if (shouldSplitColumn) {
         cells.push(currentCell.trim());
         currentCell = curr.text;
       } else {

@@ -31,7 +31,7 @@ async function getOcrWorker(): Promise<Tesseract.Worker> {
         },
       });
       await worker.setParameters({
-        tessedit_pageseg_mode: tesseract.PSM.AUTO,
+        tessedit_pageseg_mode: tesseract.PSM.SINGLE_BLOCK,
         preserve_interword_spaces: "1",
       });
       return worker;
@@ -74,8 +74,8 @@ export async function recognizeImageSource(
   confidence: number;
   lowConfidenceLines: LowConfidenceLine[];
 }> {
-  onProgress?.({ stage: "Đang làm nét ảnh trước khi quét...", percent: 8 });
-  const canvas = await preprocessImageToCanvas(source);
+  onProgress?.({ stage: "Đang làm nét ảnh & tách đường kẻ bảng...", percent: 8 });
+  const { canvas, columnBoundaries } = await preprocessImageToCanvas(source);
 
   activeProgressCallback = onProgress ?? null;
   try {
@@ -88,7 +88,7 @@ export async function recognizeImageSource(
 
     const words = extractWordBoxes(data);
     if (words.length > 0) {
-      return reconstructTableFromBoxes(words);
+      return reconstructTableFromBoxes(words, columnBoundaries);
     }
 
     return {

@@ -48,12 +48,14 @@ describe("reconstructTableFromPdfItems", () => {
 });
 
 describe("postProcessDutTsv", () => {
-  it("repairs common OCR errors in DUT schedule codes, schedule slots, and weeks", () => {
+  it("repairs common OCR errors in DUT schedule codes, schedule slots, glued cells, and weeks", () => {
     const noisy =
-      "| 1 |\t1O24010,2620.23.16\tKhai phá dữ liệu Web\t3\tTrương Ngọc Châu\tThư 2; 1-3.E2.102\t22-25:29-40";
+      "1.\t1O24010,2620.23.16\tKhai phá dữ liệu Web\t3\tTrương Ngọc Châu\tThứ ,, 2: 1-3.E2.102\t22-25:29-40\n" +
+      "2.\t1020373.2620.23.15Xửlýánh\t3\tHuỳnh Hữu Hưng\tThứ , 5: 3-5,H305\t22-25;29-40";
     const cleaned = postProcessDutTsv(noisy, "schedule");
     expect(cleaned).toBe(
-      "1\t1024010.2620.23.16\tKhai phá dữ liệu Web\t3\tTrương Ngọc Châu\tThứ 2: 1-3,E2.102\t22-25;29-40",
+      "1\t1024010.2620.23.16\tKhai phá dữ liệu Web\t3\tTrương Ngọc Châu\tThứ 2: 1-3,E2.102\t22-25;29-40\n" +
+        "2\t1020373.2620.23.15\tXửlýánh\t3\tHuỳnh Hữu Hưng\tThứ 5: 3-5,H305\t22-25;29-40",
     );
   });
 
