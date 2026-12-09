@@ -24,6 +24,8 @@ export interface GpaSummary {
   gpa10: number;
   totalCredits: number;
   countedCredits: number;
+  /** Số tín chỉ đã qua (tính GPA, không tính môn F hay môn điều kiện không tính GPA) */
+  passedCountedCredits: number;
   passedCredits: number;
   failedCredits: number;
   retakeCredits: number;
@@ -42,10 +44,18 @@ export interface GpaSummary {
   progressPercent: number;
 }
 
+export interface CreditBreakdownItem {
+  letter: LetterGrade;
+  min10: number;
+  credits: number;
+}
+
 export interface TargetPrediction {
   status: "achieved" | "possible" | "impossible" | "invalid";
   requiredGpa4: number;
   recommendedLetter: LetterGrade | null;
+  /** Phân bổ số tín chỉ cụ thể theo thang điểm DUT (VD: 34 TC A + 14 TC B+) */
+  breakdown: CreditBreakdownItem[];
   message: string;
 }
 
@@ -70,6 +80,10 @@ export interface RetakeAdviceResult {
   reachesTarget: boolean;
   remainingSafeBudget: number;
   includedProjectedCount: number;
+  /** Áp lực điểm trung bình cho các TC còn lại TRƯỚC và SAU khi học cải thiện tổ hợp gợi ý */
+  remainingCredits: number;
+  requiredRemainingBefore: TargetPrediction | null;
+  requiredRemainingAfter: TargetPrediction | null;
   summaryMessage: string;
 }
 

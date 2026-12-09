@@ -1,7 +1,13 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Award, CheckCircle2, Sparkles, TrendingUp } from "lucide-react";
+import {
+  ArrowRight,
+  Award,
+  CheckCircle2,
+  Sparkles,
+  TrendingUp,
+} from "lucide-react";
 import { adviseRetakes } from "@/lib/tools/gpa-calculator/engine";
 import type {
   GpaSubject,
@@ -96,6 +102,42 @@ export function RetakeAdvisorPanel({
               </p>
             </div>
           </Alert>
+
+          {advice.remainingCredits > 0 &&
+            advice.recommended.length > 0 &&
+            advice.requiredRemainingBefore &&
+            advice.requiredRemainingAfter && (
+              <div className="rounded-xl border border-border bg-muted/40 p-3.5 text-xs space-y-2">
+                <p className="font-semibold text-foreground">
+                  Tác động lên {advice.remainingCredits} tín chỉ còn lại của CTĐT:
+                </p>
+                <div className="flex flex-wrap items-center gap-2 text-muted-foreground">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span>Trước cải thiện:</span>
+                    <Badge variant="outline">
+                      TB ~{advice.requiredRemainingBefore.requiredGpa4.toFixed(2)}/4.0
+                    </Badge>
+                    {advice.requiredRemainingBefore.breakdown.map((b) => (
+                      <Badge key={`before-${b.letter}`} variant="secondary">
+                        {b.credits} TC {b.letter}
+                      </Badge>
+                    ))}
+                  </div>
+                  <ArrowRight className="size-3.5 text-primary shrink-0" />
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span>Sau cải thiện:</span>
+                    <Badge variant="success">
+                      TB ~{advice.requiredRemainingAfter.requiredGpa4.toFixed(2)}/4.0
+                    </Badge>
+                    {advice.requiredRemainingAfter.breakdown.map((b) => (
+                      <Badge key={`after-${b.letter}`} variant="default">
+                        {b.credits} TC {b.letter} (≥{b.min10.toFixed(1)})
+                      </Badge>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
 
           {advice.recommended.length > 0 && (
             <div className="rounded-xl border border-primary/25 bg-primary/5 p-4 space-y-2.5">

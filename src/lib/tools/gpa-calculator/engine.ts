@@ -1,4 +1,5 @@
 import type {
+  CreditBreakdownItem,
   GpaSubject,
   GpaSummary,
   LetterGrade,
@@ -137,6 +138,7 @@ export function calculateGpaSummary(
 
   let totalCredits = 0;
   let countedCredits = 0;
+  let passedCountedCredits = 0;
   let passedCredits = 0;
   let failedCredits = 0;
   let retakeCredits = 0;
@@ -156,9 +158,10 @@ export function calculateGpaSummary(
     const score4 = letterToScore4(subject.letter);
 
     if (subject.letter === "F") {
-      failedCredits += credits;
+      if (subject.included) failedCredits += credits;
     } else {
       passedCredits += credits;
+      if (subject.included) passedCountedCredits += credits;
     }
 
     // Môn đã kết thúc bị F hoặc đánh dấu học lại/cải thiện đều tính vào quỹ 5%
@@ -197,10 +200,11 @@ export function calculateGpaSummary(
       hasDisciplineWarning,
     );
 
-  const remainingCredits = Math.max(0, programTotalCredits - passedCredits);
+  // Tín chỉ CTĐT tính trên các học phần có tính GPA đã qua (không đếm GDTC/GDQP)
+  const remainingCredits = Math.max(0, programTotalCredits - passedCountedCredits);
   const progressPercent = Math.min(
     100,
-    Math.round((passedCredits / programTotalCredits) * 100),
+    Math.round((passedCountedCredits / programTotalCredits) * 100),
   );
 
   return {
@@ -208,6 +212,7 @@ export function calculateGpaSummary(
     gpa10,
     totalCredits,
     countedCredits,
+    passedCountedCredits,
     passedCredits,
     failedCredits,
     retakeCredits,
@@ -221,23 +226,105 @@ export function calculateGpaSummary(
   };
 }
 
+/** Các bậc điểm rời rạc dùng để phân bổ tín chỉ (gộp A+/A thành A vì cùng hệ 4.0) */
+const DISCRETE_ALLOC_TIERS: readonly {
+  letter: LetterGrade;
+  min10: number;
+  score4: number;
+}[] = [
+  { letter: "A", min10: 8.5, score4: 4.0 },
+  { letter: "B+", min10: 8.0, score4: 3.5 },
+  { letter: "B", min10: 7.0, score4: 3.0 },
+  { letter: "C+", min10: 6.5, score4: 2.5 },
+  { letter: "C", min10: 5.5, score4: 2.0 },
+  { letter: "D+", min10: 5.0, score4: 1.5 },
+  { letter: "D", min10: 4.0, score4: 1.0 },
+];
+
+/**
+ * Quy đổi tổng điểm hệ 4 cần đạt trên `remainingCredits` thành phân bổ tín chỉ cụ thể
+ * theo các phân vùng thang 10 của DUT (VD: 34 TC A ≥8.5 + 14 TC B+ ≥8.0).
+ */
+export function allocateRemainingCredits(
+  neededPoints: number,
+  remainingCredits: number,
+): CreditBreakdownItem[] {
+  if (remainingCredits <= 0) return [];
+  const avg = neededPoints / remainingCredits;
+
+  if (avg <= 1.0) {
+    return [{ letter: "D", min10: 4.0, credits: remainingCredits }];
+  }
+  if (avg >= 4.0 - 1e-6) {
+    return [{ letter: "A", min10: 8.5, credits: remainingCredits }];
+  }
+
+  // Tìm cặp bậc liền kề [upper, lower] bao quanh mức trung bình cần đạt
+  let upper = DISCRETE_ALLOC_TIERS[0];
+  let lower = DISCRETE_ALLOC_TIERS[1];
+  for (let i = 0; i < DISCRETE_ALLOC_TIERS.length - 1; i++) {
+    const hi = DISCRETE_ALLOC_TIERS[i];
+    const lo = DISCRETE_ALLOC_TIERS[i + 1];
+    if (avg <= hi.score4 + 1e-9 && avg > lo.score4 + 1e-9) {
+      upper = hi;
+      lower = lo;
+      break;
+    }
+  }
+
+  const step =
+    Math.abs(remainingCredits - Math.round(remainingCredits)) > 0.01 ? 0.5 : 1;
+  const rawUpper =
+    (neededPoints - lower.score4 * remainingCredits) /
+    (upper.score4 - lower.score4);
+  const upperCredits = Math.min(
+    remainingCredits,
+    Math.max(0, Math.ceil((rawUpper - 1e-6) / step) * step),
+  );
+  const lowerCredits = Math.round((remainingCredits - upperCredits) * 10) / 10;
+
+  const items: CreditBreakdownItem[] = [];
+  if (upperCredits > 0) {
+    items.push({ letter: upper.letter, min10: upper.min10, credits: upperCredits });
+  }
+  if (lowerCredits > 0) {
+    items.push({ letter: lower.letter, min10: lower.min10, credits: lowerCredits });
+  }
+  return items;
+}
+
 /** Tìm bậc điểm chữ tối thiểu cần đạt tương ứng với GPA hệ 4 yêu cầu */
 function minLetterForGpa4(requiredGpa4: number): LetterGrade {
-  const ordered = [...DUT_GRADE_SCALE].reverse(); // F -> A+
+  const ordered = [...DISCRETE_ALLOC_TIERS].reverse();
   for (const item of ordered) {
-    if (item.score4 >= requiredGpa4) return item.letter;
+    if (item.score4 >= requiredGpa4 - 1e-9) return item.letter;
   }
   return "A";
 }
 
+function formatBreakdownText(breakdown: CreditBreakdownItem[]): string {
+  return breakdown
+    .map(
+      (b) =>
+        `${b.credits} TC đạt ${b.letter} (≥ ${b.min10.toFixed(1)}/10)`,
+    )
+    .join(" và ");
+}
+
 /**
- * Dự báo GPA trung bình cần đạt ở các tín chỉ còn lại để chạm mục tiêu GPA tích lũy.
+ * Dự báo GPA cần đạt ở các tín chỉ còn lại để chạm mục tiêu GPA tích lũy.
+ * Trả về phân bổ số tín chỉ cụ thể theo thang điểm DUT thay vì chỉ báo điểm trung bình hệ 4.
+ * Tự loại trừ failedCredits khỏi mẫu số tương lai vì học lại môn F thay thế điểm 0.0 trong CTĐT.
  */
 export function predictTargetGpa(
   currentGpa4: number,
   currentCredits: number,
   targetGpa4: number,
   remainingCredits: number,
+  options?: {
+    failedCredits?: number;
+    isDowngraded?: boolean;
+  },
 ): TargetPrediction {
   if (
     !Number.isFinite(targetGpa4) ||
@@ -250,6 +337,7 @@ export function predictTargetGpa(
       status: "invalid",
       requiredGpa4: 0,
       recommendedLetter: null,
+      breakdown: [],
       message:
         remainingCredits <= 0
           ? "Bạn đã hoàn thành đủ số tín chỉ của chương trình đào tạo."
@@ -258,42 +346,67 @@ export function predictTargetGpa(
   }
 
   const safeCurrentCredits = Math.max(0, currentCredits);
-  const totalCredits = safeCurrentCredits + remainingCredits;
-  const required =
-    (targetGpa4 * totalCredits - currentGpa4 * safeCurrentCredits) /
-    remainingCredits;
+  const failedCredits = Math.min(
+    safeCurrentCredits,
+    Math.max(0, options?.failedCredits ?? 0),
+  );
+  // Các môn F (0.0) sẽ được học lại nằm trong `remainingCredits` và thay thế điểm F khi tốt nghiệp
+  const effectivePassedCredits = safeCurrentCredits - failedCredits;
+  const finalTotalCredits = effectivePassedCredits + remainingCredits;
+  const currentPoints = currentGpa4 * safeCurrentCredits;
+
+  const neededPoints = targetGpa4 * finalTotalCredits - currentPoints;
+  const required = neededPoints / remainingCredits;
   const rounded = Math.round(required * 100) / 100;
 
   if (rounded <= 0) {
+    const breakdown = allocateRemainingCredits(remainingCredits * 1.0, remainingCredits);
     return {
       status: "achieved",
       requiredGpa4: 0,
       recommendedLetter: "D",
-      message: `Bạn đã vượt xa mục tiêu ${targetGpa4.toFixed(2)}. Chỉ cần qua môn các tín chỉ còn lại là chắc chắn đạt.`,
+      breakdown,
+      message: `Bạn đã vượt xa mục tiêu ${targetGpa4.toFixed(2)}. Chỉ cần qua môn (≥ 4.0/10 — điểm D) ở ${remainingCredits} TC còn lại là chắc chắn đạt.`,
     };
   }
 
   if (rounded > 4.0) {
     const maxPossible =
       Math.round(
-        ((currentGpa4 * safeCurrentCredits + 4.0 * remainingCredits) /
-          totalCredits) *
-          100,
+        ((currentPoints + 4.0 * remainingCredits) / finalTotalCredits) * 100,
       ) / 100;
     return {
       status: "impossible",
       requiredGpa4: rounded,
       recommendedLetter: null,
-      message: `Cần trung bình ${rounded.toFixed(2)}/4.0 (vượt mức tối đa 4.0). Ngay cả khi đạt toàn điểm A ở ${remainingCredits} TC còn lại, GPA tối đa là ${maxPossible.toFixed(2)} — hãy xem bảng Gợi ý học cải thiện bên dưới.`,
+      breakdown: [{ letter: "A", min10: 8.5, credits: remainingCredits }],
+      message: `Cần trung bình ${rounded.toFixed(2)}/4.0 (vượt mức tối đa 4.0). Ngay cả khi đạt toàn điểm A (≥ 8.5/10) cho cả ${remainingCredits} TC còn lại, GPA tối đa đạt được là ${maxPossible.toFixed(2)} — hãy dùng tab Tư vấn học cải thiện để kéo thêm điểm.`,
     };
   }
 
+  const breakdown = allocateRemainingCredits(neededPoints, remainingCredits);
   const recommendedLetter = minLetterForGpa4(rounded);
+  const breakdownText = formatBreakdownText(breakdown);
+  const allSameTier = breakdown.length === 1;
+  const failedNote =
+    failedCredits > 0
+      ? ` (Đã tính học lại ${failedCredits} TC điểm F trong ${remainingCredits} TC còn lại.)`
+      : "";
+  const downgradeNote =
+    options?.isDowngraded && targetGpa4 >= 3.2
+      ? " Lưu ý: bằng đang bị hạ 1 bậc do vượt quỹ 5% hoặc kỷ luật."
+      : "";
+
+  const message = allSameTier
+    ? `Chỉ cần ${breakdownText} cho ${remainingCredits} TC còn lại (TB ~${rounded.toFixed(2)}/4.0).${failedNote}${downgradeNote}`
+    : `Cần ${breakdownText} trong ${remainingCredits} TC còn lại (TB ~${rounded.toFixed(2)}/4.0 — không cần đạt toàn bộ điểm A).${failedNote}${downgradeNote}`;
+
   return {
     status: "possible",
     requiredGpa4: rounded,
     recommendedLetter,
-    message: `Cần đạt trung bình tối thiểu ${rounded.toFixed(2)}/4.0 (tương đương mức ${recommendedLetter} trở lên) cho ${remainingCredits} tín chỉ còn lại.`,
+    breakdown,
+    message,
   };
 }
 
@@ -347,6 +460,16 @@ export function adviseRetakes(
   );
 
   if (summary.countedCredits === 0 || allCandidates.length === 0) {
+    const requiredBefore =
+      summary.remainingCredits > 0
+        ? predictTargetGpa(
+            summary.gpa4,
+            summary.countedCredits,
+            targetGpa4,
+            summary.remainingCredits,
+            { failedCredits: summary.failedCredits },
+          )
+        : null;
     return {
       recommended: [],
       allCandidates,
@@ -356,6 +479,9 @@ export function adviseRetakes(
       reachesTarget: summary.gpa4 >= targetGpa4,
       remainingSafeBudget,
       includedProjectedCount,
+      remainingCredits: summary.remainingCredits,
+      requiredRemainingBefore: requiredBefore,
+      requiredRemainingAfter: requiredBefore,
       summaryMessage:
         summary.gpa4 >= targetGpa4
           ? `GPA${includedProjectedCount > 0 ? " dự kiến (+kỳ này)" : " hiện tại"} (${summary.gpa4.toFixed(2)}) đã đạt mục tiêu ${targetGpa4.toFixed(2)}.`
@@ -450,6 +576,40 @@ export function adviseRetakes(
       (summary.gpa4 + totalGainPoints / summary.countedCredits) * 100,
     ) / 100;
 
+  // Liên kết với số tín chỉ còn lại của CTĐT để thấy mức giảm áp lực điểm ở các kỳ tới
+  const requiredRemainingBefore =
+    summary.remainingCredits > 0
+      ? predictTargetGpa(
+          summary.gpa4,
+          summary.countedCredits,
+          targetGpa4,
+          summary.remainingCredits,
+          { failedCredits: summary.failedCredits },
+        )
+      : null;
+
+  // Khi học cải thiện môn cũ (không phải F), tổng điểm tích lũy hiện tại tăng thêm `totalGainPoints`
+  // (Môn F sau khi học lại đã được tính vào remainingCredits ở mẫu số tốt nghiệp)
+  const nonFailGainPoints = recommended.reduce(
+    (sum, r) =>
+      r.subject.letter === "F"
+        ? sum
+        : sum + (r.assumedScore4 - r.currentScore4) * r.subject.credits,
+    0,
+  );
+  const gpaWithNonFailRetakes =
+    summary.gpa4 + nonFailGainPoints / summary.countedCredits;
+  const requiredRemainingAfter =
+    summary.remainingCredits > 0
+      ? predictTargetGpa(
+          gpaWithNonFailRetakes,
+          summary.countedCredits,
+          targetGpa4,
+          summary.remainingCredits,
+          { failedCredits: summary.failedCredits },
+        )
+      : null;
+
   const baseLabel =
     includedProjectedCount > 0
       ? `GPA dự kiến (đã gộp ${includedProjectedCount} môn kỳ này)`
@@ -463,7 +623,7 @@ export function adviseRetakes(
   } else if (reachesTarget) {
     summaryMessage = `Dựa trên ${baseLabel} (${summary.gpa4.toFixed(2)}), chỉ cần cải thiện ${recommended.length} môn cũ (${recommendedCredits} TC, an toàn trong quỹ 5%) lên ${assumedLetter} để kéo GPA → ${projectedGpa4.toFixed(2)}.`;
   } else {
-    summaryMessage = `Trong quỹ 5% còn lại (${remainingSafeBudget} TC), tổ hợp tối ưu ${recommended.length} môn cũ (${recommendedCredits} TC) kéo ${baseLabel} từ ${summary.gpa4.toFixed(2)} → ${projectedGpa4.toFixed(2)} (cần giữ điểm tốt ở các môn kỳ này/kỳ tới).`;
+    summaryMessage = `Trong quỹ 5% còn lại (${remainingSafeBudget} TC), tổ hợp tối ưu ${recommended.length} môn cũ (${recommendedCredits} TC) kéo ${baseLabel} từ ${summary.gpa4.toFixed(2)} → ${projectedGpa4.toFixed(2)}.`;
   }
 
   return {
@@ -475,6 +635,9 @@ export function adviseRetakes(
     reachesTarget,
     remainingSafeBudget,
     includedProjectedCount,
+    remainingCredits: summary.remainingCredits,
+    requiredRemainingBefore,
+    requiredRemainingAfter,
     summaryMessage,
   };
 }

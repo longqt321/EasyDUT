@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   adviseRetakes,
+  allocateRemainingCredits,
   applyDegreeDowngrade,
   calculateGpaSummary,
   classifyGpa4,
@@ -47,13 +48,44 @@ describe("DUT GPA grading engine", () => {
       { id: "3", name: "GDTC 1", credits: 1, score10: 5.0, letter: "D+", included: false },
     ];
 
-    const summary = calculateGpaSummary(subjects);
+    const summary = calculateGpaSummary(subjects, { programTotalCredits: 130 });
     expect(summary.countedCredits).toBe(6);
+    expect(summary.passedCountedCredits).toBe(6);
+    expect(summary.remainingCredits).toBe(124); // GDTC (included=false) does not eat into 130 TC CTĐT
     expect(summary.totalCredits).toBe(7);
     expect(summary.passedCredits).toBe(7);
     expect(summary.gpa4).toBe(3.5);
     expect(summary.gpa10).toBe(8.25);
     expect(summary.classification).toBe("Giỏi");
+  });
+
+  it("allocates remaining credits into discrete DUT 10-scale tiers (e.g. 3.85/4.0 over 48 TC = 34 TC A + 14 TC B+)", () => {
+    const breakdown = allocateRemainingCredits(3.85 * 48, 48);
+    expect(breakdown).toEqual([
+      { letter: "A", min10: 8.5, credits: 34 },
+      { letter: "B+", min10: 8.0, credits: 14 },
+    ]);
+
+    // Case matching user scenario: 82 TC passed, 48 TC remaining, target 3.60 (need ~3.85/4.0)
+    const pred = predictTargetGpa(3.453, 82, 3.6, 48);
+    expect(pred.status).toBe("possible");
+    expect(pred.requiredGpa4).toBe(3.85);
+    expect(pred.breakdown).toEqual([
+      { letter: "A", min10: 8.5, credits: 34 },
+      { letter: "B+", min10: 8.0, credits: 14 },
+    ]);
+    expect(pred.message).toContain("34 TC đạt A");
+    expect(pred.message).toContain("14 TC đạt B+");
+    expect(pred.message).toContain("không cần đạt toàn bộ điểm A");
+  });
+
+  it("handles failed (F) credits replacement in target prediction without double-counting", () => {
+    // 97 TC passed @ 3.5 (339.5 pts) + 3 TC F (0 pts) = 100 counted TC, gpa4 = 3.395 -> 3.40
+    // Remaining to 130 TC = 33 TC (which includes retaking the 3 TC F!)
+    const pred = predictTargetGpa(3.395, 100, 3.6, 33, { failedCredits: 3 });
+    expect(pred.status).toBe("possible");
+    // Final total = (100 - 3) + 33 = 130 TC; needed = (3.60*130 - 339.5) / 33 = 3.89 <= 4.0!
+    expect(pred.requiredGpa4).toBe(3.89);
   });
 
   it("predicts target GPA across possible, impossible, and achieved cases", () => {
@@ -127,6 +159,10 @@ describe("DUT GPA grading engine", () => {
     expect(advice.baselineGpa4).toBe(2.5);
     expect(advice.allCandidates.map((c) => c.subject.name)).not.toContain("Kiểm thử phần mềm");
     expect(advice.recommended.map((c) => c.subject.name)).toContain("Triết học");
+    expect(advice.remainingCredits).toBe(121);
+    expect(advice.requiredRemainingBefore?.requiredGpa4).toBeGreaterThan(
+      advice.requiredRemainingAfter?.requiredGpa4 ?? 0,
+    );
 
     const semStats = computeSemesterStats(subjects);
     expect(semStats).toHaveLength(3);

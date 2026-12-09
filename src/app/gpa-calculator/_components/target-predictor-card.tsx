@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -14,6 +15,7 @@ import {
 import type { GpaSummary } from "@/lib/tools/gpa-calculator/types";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Alert } from "@/components/ui/alert";
 
@@ -42,16 +44,27 @@ export function TargetPredictorCard({
   onChangeDiscipline,
   onChangeTarget,
 }: TargetPredictorCardProps) {
+  // Draft state để người dùng gõ/xóa số nhiều chữ số không bị giật về giá trị mặc định giữa chừng
+  const [programDraft, setProgramDraft] = useState<string | null>(null);
+  const [targetDraft, setTargetDraft] = useState<string | null>(null);
+
   const prediction = predictTargetGpa(
     summary.gpa4,
     summary.countedCredits,
     targetGpa,
     summary.remainingCredits,
+    {
+      failedCredits: summary.failedCredits,
+      isDowngraded: summary.isDowngraded,
+    },
   );
 
   const retakeRatio =
     summary.maxRetakeCredits > 0
-      ? Math.min(100, Math.round((summary.retakeCredits / summary.maxRetakeCredits) * 100))
+      ? Math.min(
+          100,
+          Math.round((summary.retakeCredits / summary.maxRetakeCredits) * 100),
+        )
       : 0;
   const isOverBudget = summary.retakeCredits > summary.maxRetakeCredits;
 
@@ -67,7 +80,8 @@ export function TargetPredictorCard({
         {/* Preset tổng TC CTĐT */}
         <div className="space-y-1.5">
           <span className="block text-xs font-medium text-muted-foreground">
-            Tổng số tín chỉ toàn chương trình (tự tính TC còn lại &amp; quỹ 5%):
+            Tổng số tín chỉ toàn chương trình (tự tính TC còn lại &amp; quỹ
+            5%):
           </span>
           <div className="flex flex-wrap items-center gap-1.5">
             {DUT_PROGRAM_PRESETS.map((p) => (
@@ -78,7 +92,10 @@ export function TargetPredictorCard({
                 variant={
                   programTotalCredits === p.credits ? "default" : "secondary"
                 }
-                onClick={() => onChangeProgramCredits(p.credits)}
+                onClick={() => {
+                  setProgramDraft(null);
+                  onChangeProgramCredits(p.credits);
+                }}
               >
                 {p.label}
               </Button>
@@ -87,12 +104,24 @@ export function TargetPredictorCard({
               type="number"
               min="30"
               max="250"
-              value={programTotalCredits || ""}
-              onChange={(e) =>
-                onChangeProgramCredits(
-                  Math.max(1, parseInt(e.target.value, 10) || 130),
-                )
-              }
+              value={programDraft ?? String(programTotalCredits)}
+              onChange={(e) => {
+                const raw = e.target.value;
+                setProgramDraft(raw);
+                const parsed = parseInt(raw, 10);
+                if (Number.isFinite(parsed) && parsed >= 30 && parsed <= 250) {
+                  onChangeProgramCredits(parsed);
+                }
+              }}
+              onBlur={() => {
+                if (programDraft !== null) {
+                  const parsed = parseInt(programDraft, 10);
+                  if (Number.isFinite(parsed) && parsed >= 1 && parsed <= 300) {
+                    onChangeProgramCredits(parsed);
+                  }
+                  setProgramDraft(null);
+                }
+              }}
               aria-label="Tổng số tín chỉ chương trình đào tạo"
               className="h-8 w-20 text-xs text-center"
             />
@@ -172,7 +201,10 @@ export function TargetPredictorCard({
                 type="button"
                 size="sm"
                 variant={targetGpa === preset.value ? "default" : "secondary"}
-                onClick={() => onChangeTarget(preset.value)}
+                onClick={() => {
+                  setTargetDraft(null);
+                  onChangeTarget(preset.value);
+                }}
               >
                 {preset.label}
               </Button>
@@ -184,8 +216,24 @@ export function TargetPredictorCard({
             step="0.05"
             min="0.1"
             max="4.0"
-            value={targetGpa || ""}
-            onChange={(e) => onChangeTarget(parseFloat(e.target.value) || 0)}
+            value={targetDraft ?? String(targetGpa)}
+            onChange={(e) => {
+              const raw = e.target.value;
+              setTargetDraft(raw);
+              const parsed = parseFloat(raw.replace(",", "."));
+              if (Number.isFinite(parsed) && parsed > 0 && parsed <= 4.0) {
+                onChangeTarget(parsed);
+              }
+            }}
+            onBlur={() => {
+              if (targetDraft !== null) {
+                const parsed = parseFloat(targetDraft.replace(",", "."));
+                if (Number.isFinite(parsed) && parsed > 0 && parsed <= 4.0) {
+                  onChangeTarget(Math.round(parsed * 100) / 100);
+                }
+                setTargetDraft(null);
+              }
+            }}
             aria-label="GPA mục tiêu thang 4"
             className="h-8 w-20 text-xs text-center"
           />
@@ -209,7 +257,19 @@ export function TargetPredictorCard({
           ) : (
             <TrendingUp className="size-4 shrink-0 mt-0.5 text-primary" />
           )}
-          <span className="text-xs leading-relaxed">{prediction.message}</span>
+          <div className="space-y-2 text-xs leading-relaxed">
+            <p>{prediction.message}</p>
+            {prediction.status === "possible" &&
+              prediction.breakdown.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {prediction.breakdown.map((b) => (
+                    <Badge key={b.letter} variant="secondary">
+                      {b.credits} TC · {b.letter} (≥ {b.min10.toFixed(1)}/10)
+                    </Badge>
+                  ))}
+                </div>
+              )}
+          </div>
         </Alert>
       </CardContent>
     </Card>

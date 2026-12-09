@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   BarChart3,
@@ -16,6 +16,7 @@ import {
 import {
   LETTER_GRADES,
   calculateGpaSummary,
+  computeSemesterStats,
   isNonGpaCourse,
   letterToScore4,
   score10ToLetter,
@@ -96,9 +97,10 @@ export default function GpaCalculatorPage() {
   const [newLetter, setNewLetter] = useState<LetterGrade>("A");
   const [newIsProjected, setNewIsProjected] = useState(false);
 
-  // Tìm kiếm, bộ lọc & thông báo
+  // Tìm kiếm, bộ lọc, gom học kỳ & thông báo
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
+  const [groupBySemester, setGroupBySemester] = useState(false);
   const [importNotice, setImportNotice] = useState<string | null>(null);
   const [importWarnings, setImportWarnings] = useState<string[]>([]);
 
@@ -342,6 +344,35 @@ export default function GpaCalculatorPage() {
     removeStorage(STORAGE_KEYS.gpa);
   };
 
+  const semesterGpaMap = useMemo(() => {
+    const map = new Map<string, { gpa4: number; credits: number }>();
+    for (const st of computeSemesterStats(subjects)) {
+      map.set(st.semester, { gpa4: st.gpa4, credits: st.credits });
+    }
+    return map;
+  }, [subjects]);
+
+  const groupedSections = useMemo(() => {
+    if (!groupBySemester) {
+      return [{ key: "__all__", label: "", subjects: filteredSubjects }];
+    }
+    const groups = new Map<string, GpaSubject[]>();
+    for (const s of filteredSubjects) {
+      const sem = s.semester?.trim() || "Chưa phân học kỳ";
+      const list = groups.get(sem) ?? [];
+      list.push(s);
+      groups.set(sem, list);
+    }
+    const semRank = (sem: string): number => {
+      const m = sem.match(/^(\d+)\/(\d{4})/);
+      if (!m) return -1;
+      return parseInt(m[2], 10) * 10 + parseInt(m[1], 10);
+    };
+    return Array.from(groups.entries())
+      .sort(([a], [b]) => semRank(b) - semRank(a))
+      .map(([sem, list]) => ({ key: sem, label: sem, subjects: list }));
+  }, [filteredSubjects, groupBySemester]);
+
   const deltaGpa =
     Math.round((projectedSummary.gpa4 - actualSummary.gpa4) * 100) / 100;
 
@@ -463,7 +494,7 @@ export default function GpaCalculatorPage() {
               </span>
               <div className="mt-3">
                 <p className="text-4xl font-bold tracking-tight tabular-nums text-foreground">
-                  {projectedSummary.passedCredits}
+                  {projectedSummary.passedCountedCredits}
                   <span className="text-base font-normal text-muted-foreground">
                     /{programTotalCredits}
                   </span>
@@ -474,7 +505,7 @@ export default function GpaCalculatorPage() {
                 </p>
                 {projectedCount > 0 && (
                   <p className="text-[11px] text-muted-foreground mt-0.5">
-                    Đã qua: {actualSummary.passedCredits} TC
+                    Đã qua: {actualSummary.passedCountedCredits} TC
                   </p>
                 )}
               </div>
@@ -726,6 +757,14 @@ export default function GpaCalculatorPage() {
                     >
                       Kỳ này ({projectedCount})
                     </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant={groupBySemester ? "default" : "outline"}
+                      onClick={() => setGroupBySemester((prev) => !prev)}
+                    >
+                      Gom theo học kỳ
+                    </Button>
                   </div>
                 </div>
 
@@ -775,153 +814,20 @@ export default function GpaCalculatorPage() {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-border">
-                      {filteredSubjects.map((sub) => (
-                        <tr
-                          key={sub.id}
-                          className={
-                            !sub.included
-                              ? "bg-muted/30 opacity-65"
-                              : sub.isProjected
-                                ? "bg-primary/5 hover:bg-primary/10 transition-colors"
-                                : "hover:bg-muted/40 transition-colors"
-                          }
-                        >
-                          <td className="p-3 text-center">
-                            <input
-                              type="checkbox"
-                              checked={sub.included}
-                              onChange={(e) =>
-                                handleUpdateSubject(sub.id, {
-                                  included: e.target.checked,
-                                })
-                              }
-                              aria-label={`Tính GPA cho ${sub.name}`}
-                              className="size-4 accent-primary cursor-pointer"
-                            />
-                          </td>
-                          <td className="p-3 text-center">
-                            <input
-                              type="checkbox"
-                              checked={Boolean(
-                                !sub.isProjected &&
-                                  (sub.isRetake || sub.letter === "F"),
-                              )}
-                              disabled={Boolean(
-                                sub.isProjected || sub.letter === "F",
-                              )}
-                              onChange={(e) =>
-                                handleUpdateSubject(sub.id, {
-                                  isRetake: e.target.checked,
-                                })
-                              }
-                              aria-label={`Đánh dấu học lại/cải thiện cho ${sub.name}`}
-                              className="size-4 accent-amber-500 cursor-pointer disabled:opacity-40"
-                            />
-                          </td>
-                          <td className="p-3">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <span className="font-semibold text-foreground">
-                                {sub.name}
-                              </span>
-                              {sub.isProjected && (
-                                <Badge
-                                  variant="default"
-                                  className="text-[10px] px-1.5 py-0"
-                                >
-                                  Đang học · Dự kiến
-                                </Badge>
-                              )}
-                            </div>
-                            <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground mt-0.5">
-                              {sub.code && (
-                                <span className="font-mono">{sub.code}</span>
-                              )}
-                              {sub.semester && <span>· Kỳ {sub.semester}</span>}
-                            </div>
-                          </td>
-                          <td className="p-3 text-center">
-                            <Input
-                              type="number"
-                              step="0.5"
-                              min="0.5"
-                              max="15"
-                              value={sub.credits}
-                              onChange={(e) => {
-                                const c = parseFloat(e.target.value);
-                                if (Number.isFinite(c) && c > 0) {
-                                  handleUpdateSubject(sub.id, { credits: c });
-                                }
-                              }}
-                              className="h-8 w-16 mx-auto text-center text-xs px-1.5"
-                              aria-label={`Số tín chỉ của ${sub.name}`}
-                            />
-                          </td>
-                          <td className="p-3 text-center">
-                            <Input
-                              type="number"
-                              step="0.1"
-                              min="0"
-                              max="10"
-                              placeholder={sub.isProjected ? "Dự kiến" : "—"}
-                              value={sub.score10 ?? ""}
-                              onChange={(e) => {
-                                const raw = e.target.value;
-                                if (raw === "") {
-                                  handleUpdateSubject(sub.id, { score10: null });
-                                  return;
-                                }
-                                const n = parseFloat(raw);
-                                if (Number.isFinite(n) && n >= 0 && n <= 10) {
-                                  handleUpdateSubject(sub.id, {
-                                    score10: Math.round(n * 10) / 10,
-                                    letter: score10ToLetter(n),
-                                    isProjected: false,
-                                  });
-                                }
-                              }}
-                              className="h-8 w-20 mx-auto text-center text-xs px-1.5"
-                              aria-label={`Điểm hệ 10 của ${sub.name}`}
-                            />
-                          </td>
-                          <td className="p-3 text-center">
-                            <Select
-                              value={sub.letter}
-                              onValueChange={(v) =>
-                                handleUpdateSubject(sub.id, {
-                                  letter: v as LetterGrade,
-                                  score10: null,
-                                })
-                              }
-                            >
-                              <SelectTrigger className="h-8 w-24 mx-auto text-xs">
-                                <SelectValue />
-                              </SelectTrigger>
-                              <SelectContent>
-                                {LETTER_GRADES.map((g) => (
-                                  <SelectItem key={g} value={g}>
-                                    {g}
-                                  </SelectItem>
-                                ))}
-                              </SelectContent>
-                            </Select>
-                          </td>
-                          <td className="p-3 text-center font-bold tabular-nums text-primary">
-                            {letterToScore4(sub.letter).toFixed(1)}
-                          </td>
-                          <td className="p-3 text-center">
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="icon"
-                              onClick={() => handleDeleteSubject(sub.id)}
-                              aria-label={`Xóa ${sub.name}`}
-                              className="size-8 text-muted-foreground hover:text-rose-600"
-                            >
-                              <Trash2 className="size-3.5" />
-                            </Button>
-                          </td>
-                        </tr>
-                      ))}
+                      {groupedSections.map((section) => {
+                        const semInfo = section.label
+                          ? semesterGpaMap.get(section.label)
+                          : undefined;
+                        return (
+                          <FragmentRows
+                            key={section.key}
+                            section={section}
+                            semInfo={semInfo}
+                            onUpdate={handleUpdateSubject}
+                            onDelete={handleDeleteSubject}
+                          />
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
@@ -949,5 +855,233 @@ export default function GpaCalculatorPage() {
         </TabsContent>
       </Tabs>
     </div>
+  );
+}
+
+function InlineNumberInput({
+  value,
+  placeholder,
+  min,
+  max,
+  step,
+  allowEmpty = false,
+  className,
+  ariaLabel,
+  onCommit,
+}: {
+  value: number | null;
+  placeholder?: string;
+  min: number;
+  max: number;
+  step: string;
+  allowEmpty?: boolean;
+  className: string;
+  ariaLabel: string;
+  onCommit: (next: number | null) => void;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+
+  return (
+    <Input
+      type="number"
+      step={step}
+      min={min}
+      max={max}
+      placeholder={placeholder}
+      value={draft ?? (value !== null ? String(value) : "")}
+      onChange={(e) => {
+        const raw = e.target.value;
+        setDraft(raw);
+        if (raw === "" && allowEmpty) {
+          onCommit(null);
+          return;
+        }
+        const n = parseFloat(raw.replace(",", "."));
+        if (Number.isFinite(n) && n >= min && n <= max) {
+          onCommit(Math.round(n * 10) / 10);
+        }
+      }}
+      onBlur={() => setDraft(null)}
+      className={className}
+      aria-label={ariaLabel}
+    />
+  );
+}
+
+function FragmentRows({
+  section,
+  semInfo,
+  onUpdate,
+  onDelete,
+}: {
+  section: { key: string; label: string; subjects: GpaSubject[] };
+  semInfo?: { gpa4: number; credits: number };
+  onUpdate: (id: string, patch: Partial<GpaSubject>) => void;
+  onDelete: (id: string) => void;
+}) {
+  return (
+    <Fragment>
+      {section.label && (
+        <tr className="bg-muted/70">
+          <td colSpan={8} className="px-3 py-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-foreground">
+              <span>
+                {section.label === "Chưa phân học kỳ"
+                  ? section.label
+                  : `Học kỳ ${section.label}`}
+              </span>
+              {semInfo && (
+                <div className="flex items-center gap-2">
+                  <Badge variant="secondary">{semInfo.credits} TC</Badge>
+                  <Badge variant="default">
+                    GPA kỳ: {semInfo.gpa4.toFixed(2)}
+                  </Badge>
+                </div>
+              )}
+            </div>
+          </td>
+        </tr>
+      )}
+      {section.subjects.map((sub) => (
+        <tr
+          key={sub.id}
+          className={
+            !sub.included
+              ? "bg-muted/30 opacity-65"
+              : sub.isProjected
+                ? "bg-primary/5 hover:bg-primary/10 transition-colors"
+                : "hover:bg-muted/40 transition-colors"
+          }
+        >
+          <td className="p-3 text-center">
+            <input
+              type="checkbox"
+              checked={sub.included}
+              onChange={(e) => onUpdate(sub.id, { included: e.target.checked })}
+              aria-label={`Tính GPA cho ${sub.name}`}
+              className="size-4 accent-primary cursor-pointer"
+            />
+          </td>
+          <td className="p-3 text-center">
+            <input
+              type="checkbox"
+              checked={Boolean(
+                !sub.isProjected && (sub.isRetake || sub.letter === "F"),
+              )}
+              disabled={Boolean(sub.isProjected || sub.letter === "F")}
+              onChange={(e) => onUpdate(sub.id, { isRetake: e.target.checked })}
+              aria-label={`Đánh dấu học lại/cải thiện cho ${sub.name}`}
+              className="size-4 accent-amber-500 cursor-pointer disabled:opacity-40"
+            />
+          </td>
+          <td className="p-3">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="font-semibold text-foreground">{sub.name}</span>
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdate(sub.id, {
+                    isProjected: !sub.isProjected,
+                    score10: !sub.isProjected ? null : sub.score10,
+                  })
+                }
+                title="Bấm để chuyển đổi trạng thái Đang học (Dự kiến) ↔ Đã chốt"
+                className="cursor-pointer"
+              >
+                {sub.isProjected ? (
+                  <Badge variant="default" className="text-[10px] px-1.5 py-0">
+                    Đang học · Dự kiến
+                  </Badge>
+                ) : (
+                  <Badge
+                    variant="outline"
+                    className="text-[10px] px-1.5 py-0 opacity-60 hover:opacity-100"
+                  >
+                    Đã chốt
+                  </Badge>
+                )}
+              </button>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground mt-0.5">
+              {sub.code && <span className="font-mono">{sub.code}</span>}
+              {sub.semester && <span>· Kỳ {sub.semester}</span>}
+            </div>
+          </td>
+          <td className="p-3 text-center">
+            <InlineNumberInput
+              value={sub.credits}
+              min={0.5}
+              max={15}
+              step="0.5"
+              className="h-8 w-16 mx-auto text-center text-xs px-1.5"
+              ariaLabel={`Số tín chỉ của ${sub.name}`}
+              onCommit={(c) => {
+                if (c !== null && c > 0) onUpdate(sub.id, { credits: c });
+              }}
+            />
+          </td>
+          <td className="p-3 text-center">
+            <InlineNumberInput
+              value={sub.score10}
+              placeholder={sub.isProjected ? "Dự kiến" : "—"}
+              min={0}
+              max={10}
+              step="0.1"
+              allowEmpty
+              className="h-8 w-20 mx-auto text-center text-xs px-1.5"
+              ariaLabel={`Điểm hệ 10 của ${sub.name}`}
+              onCommit={(n) => {
+                if (n === null) {
+                  onUpdate(sub.id, { score10: null });
+                } else {
+                  onUpdate(sub.id, {
+                    score10: n,
+                    letter: score10ToLetter(n),
+                    isProjected: false,
+                  });
+                }
+              }}
+            />
+          </td>
+          <td className="p-3 text-center">
+            <Select
+              value={sub.letter}
+              onValueChange={(v) =>
+                onUpdate(sub.id, {
+                  letter: v as LetterGrade,
+                  score10: null,
+                })
+              }
+            >
+              <SelectTrigger className="h-8 w-24 mx-auto text-xs">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {LETTER_GRADES.map((g) => (
+                  <SelectItem key={g} value={g}>
+                    {g}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </td>
+          <td className="p-3 text-center font-bold tabular-nums text-primary">
+            {letterToScore4(sub.letter).toFixed(1)}
+          </td>
+          <td className="p-3 text-center">
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              onClick={() => onDelete(sub.id)}
+              aria-label={`Xóa ${sub.name}`}
+              className="size-8 text-muted-foreground hover:text-rose-600"
+            >
+              <Trash2 className="size-3.5" />
+            </Button>
+          </td>
+        </tr>
+      ))}
+    </Fragment>
   );
 }
