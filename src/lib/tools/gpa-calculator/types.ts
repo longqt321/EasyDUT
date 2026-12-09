@@ -7,24 +7,16 @@ export interface GpaSubject {
   semester?: string;
   name: string;
   credits: number;
-  /** Điểm hệ 10 (0..10), có thể null nếu người dùng chỉ chọn điểm chữ */
+  /** Điểm hệ 10 (0..10), có thể null nếu người dùng chỉ chọn điểm chữ hoặc môn đang học */
   score10: number | null;
-  /** Điểm chữ theo chuẩn DUT */
+  /** Điểm chữ theo chuẩn DUT (hoặc điểm dự kiến nếu isProjected = true) */
   letter: LetterGrade;
   /** Có tính vào GPA tích lũy hay không (false cho GDTC, GDQP...) */
   included: boolean;
   /** Đánh dấu học phần đã từng học lại hoặc học cải thiện (tính vào quỹ 5% hạ bậc bằng DUT) */
   isRetake?: boolean;
-}
-
-/** Môn đang học chưa có điểm tổng kết (dùng cho What-If Simulator) */
-export interface InProgressSubject {
-  id: string;
-  code?: string;
-  semester?: string;
-  name: string;
-  credits: number;
-  projectedLetter: LetterGrade;
+  /** Đánh dấu học phần đang học kỳ này chưa có điểm tổng kết (dùng điểm dự kiến) */
+  isProjected?: boolean;
 }
 
 export interface GpaSummary {
@@ -70,12 +62,14 @@ export interface RetakeCandidate {
 export interface RetakeAdviceResult {
   /** Danh sách tối ưu (Knapsack 0/1) nằm trọn trong quỹ 5% an toàn còn lại */
   recommended: RetakeCandidate[];
-  /** Toàn bộ các môn có thể cải thiện xếp theo hiệu quả giảm dần */
+  /** Toàn bộ các môn cũ có thể cải thiện xếp theo hiệu quả giảm dần */
   allCandidates: RetakeCandidate[];
   recommendedCredits: number;
+  baselineGpa4: number;
   projectedGpa4: number;
   reachesTarget: boolean;
   remainingSafeBudget: number;
+  includedProjectedCount: number;
   summaryMessage: string;
 }
 
@@ -84,15 +78,17 @@ export interface SemesterStat {
   gpa4: number;
   credits: number;
   subjectCount: number;
+  hasProjected?: boolean;
 }
 
 export interface ParseGradesResult {
   subjects: GpaSubject[];
-  inProgress: InProgressSubject[];
   warnings: string[];
   /** Số môn trùng do ảnh chụp gối lên nhau (bỏ qua, không tính học lại) */
   skippedDuplicates: number;
   /** Số môn học lại / cải thiện thực sự (tính vào quỹ 5%) */
   mergedRetakes: number;
-  skippedUngraded: number;
+  /** Số môn đang học kỳ này (chưa có điểm) được gộp vào danh sách ở trạng thái dự kiến */
+  projectedCount: number;
+  skippedZeroCredits: number;
 }

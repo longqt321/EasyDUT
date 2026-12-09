@@ -1,7 +1,6 @@
 import type {
   GpaSubject,
   GpaSummary,
-  InProgressSubject,
   LetterGrade,
   RetakeAdviceResult,
   RetakeCandidate,
@@ -128,10 +127,13 @@ export function calculateGpaSummary(
   options?: {
     programTotalCredits?: number;
     hasDisciplineWarning?: boolean;
+    /** true = tính gộp cả các môn đang học kỳ này (isProjected); false = chỉ môn đã có điểm */
+    includeProjected?: boolean;
   },
 ): GpaSummary {
   const programTotalCredits = Math.max(1, options?.programTotalCredits ?? 130);
   const hasDisciplineWarning = options?.hasDisciplineWarning ?? false;
+  const includeProjected = options?.includeProjected ?? true;
 
   let totalCredits = 0;
   let countedCredits = 0;
@@ -142,6 +144,8 @@ export function calculateGpaSummary(
   let weighted10 = 0;
 
   for (const subject of subjects) {
+    if (!includeProjected && subject.isProjected) continue;
+
     const credits =
       Number.isFinite(subject.credits) && subject.credits > 0
         ? subject.credits
@@ -157,8 +161,8 @@ export function calculateGpaSummary(
       passedCredits += credits;
     }
 
-    // Môn bị F (bắt buộc học lại) hoặc đã được đánh dấu học lại/cải thiện đều tính vào quỹ 5%
-    if (subject.isRetake || subject.letter === "F") {
+    // Môn đã kết thúc bị F hoặc đánh dấu học lại/cải thiện đều tính vào quỹ 5%
+    if (!subject.isProjected && (subject.isRetake || subject.letter === "F")) {
       retakeCredits += credits;
     }
 
@@ -294,8 +298,9 @@ export function predictTargetGpa(
 }
 
 /**
- * Thuật toán 0/1 Knapsack tối ưu chọn môn học cải thiện trong đúng Quỹ 5% an toàn còn lại
- * để kéo GPA tích lũy lên gần nhất (hoặc chạm) targetGpa4 với ít tín chỉ nhất mà KHÔNG bị hạ bậc bằng.
+ * Thuật toán 0/1 Knapsack tối ưu chọn môn CŨ nên học cải thiện trong đúng Quỹ 5% an toàn còn lại,
+ * tính trên nền GPA tích lũy ĐÃ GỘP cả các môn đang học kỳ này (isProjected) để có dữ liệu mới nhất.
+ * KHÔNG gợi ý "học lại" các môn đang học kỳ này.
  */
 export function adviseRetakes(
   subjects: GpaSubject[],
@@ -303,17 +308,23 @@ export function adviseRetakes(
   programTotalCredits: number,
   assumedLetter: LetterGrade = "A",
 ): RetakeAdviceResult {
-  const summary = calculateGpaSummary(subjects, { programTotalCredits });
+  const summary = calculateGpaSummary(subjects, {
+    programTotalCredits,
+    includeProjected: true,
+  });
+  const includedProjectedCount = subjects.filter(
+    (s) => s.isProjected && s.included && s.credits > 0,
+  ).length;
   const assumedScore4 = letterToScore4(assumedLetter);
   const remainingSafeBudget = Math.max(
     0,
     Math.round((summary.maxRetakeCredits - summary.retakeCredits) * 100) / 100,
   );
 
-  // Lọc các môn tính GPA có điểm hiện tại thấp hơn điểm giả định
+  // Chỉ xét các môn ĐÃ CÓ ĐIỂM (không gợi ý học lại môn đang học kỳ này)
   const allCandidates: RetakeCandidate[] = [];
   for (const subject of subjects) {
-    if (!subject.included || subject.credits <= 0) continue;
+    if (subject.isProjected || !subject.included || subject.credits <= 0) continue;
     const currentScore4 = letterToScore4(subject.letter);
     if (currentScore4 >= assumedScore4) continue;
 
@@ -331,7 +342,6 @@ export function adviseRetakes(
     });
   }
 
-  // Sắp xếp danh sách gợi ý theo hiệu quả tăng GPA giảm dần
   allCandidates.sort(
     (a, b) => b.gpaGain - a.gpaGain || b.gainPerCredit - a.gainPerCredit,
   );
@@ -341,13 +351,15 @@ export function adviseRetakes(
       recommended: [],
       allCandidates,
       recommendedCredits: 0,
+      baselineGpa4: summary.gpa4,
       projectedGpa4: summary.gpa4,
       reachesTarget: summary.gpa4 >= targetGpa4,
       remainingSafeBudget,
+      includedProjectedCount,
       summaryMessage:
         summary.gpa4 >= targetGpa4
-          ? `GPA hiện tại (${summary.gpa4.toFixed(2)}) đã đạt mục tiêu ${targetGpa4.toFixed(2)}.`
-          : "Không có môn nào thấp hơn mức điểm cải thiện giả định.",
+          ? `GPA${includedProjectedCount > 0 ? " dự kiến (+kỳ này)" : " hiện tại"} (${summary.gpa4.toFixed(2)}) đã đạt mục tiêu ${targetGpa4.toFixed(2)}.`
+          : "Không có môn đã học nào thấp hơn mức điểm cải thiện giả định.",
     };
   }
 
@@ -438,55 +450,33 @@ export function adviseRetakes(
       (summary.gpa4 + totalGainPoints / summary.countedCredits) * 100,
     ) / 100;
 
+  const baseLabel =
+    includedProjectedCount > 0
+      ? `GPA dự kiến (đã gộp ${includedProjectedCount} môn kỳ này)`
+      : "GPA hiện tại";
+
   let summaryMessage: string;
   if (summary.gpa4 >= targetGpa4) {
-    summaryMessage = `GPA hiện tại (${summary.gpa4.toFixed(2)}) đã đạt mục tiêu ${targetGpa4.toFixed(2)}. Không cần học cải thiện thêm.`;
+    summaryMessage = `${baseLabel} (${summary.gpa4.toFixed(2)}) đã đạt mục tiêu ${targetGpa4.toFixed(2)}. Không cần học cải thiện thêm.`;
   } else if (remainingSafeBudget <= 0 && recommended.length === 0) {
     summaryMessage = `Quỹ học lại/cải thiện an toàn 5% (${summary.maxRetakeCredits} TC) đã hết — học cải thiện thêm sẽ bị hạ bậc bằng tốt nghiệp.`;
   } else if (reachesTarget) {
-    summaryMessage = `Chỉ cần cải thiện ${recommended.length} môn (${recommendedCredits} TC, an toàn trong quỹ 5%) lên mức ${assumedLetter} để kéo GPA từ ${summary.gpa4.toFixed(2)} → ${projectedGpa4.toFixed(2)}.`;
+    summaryMessage = `Dựa trên ${baseLabel} (${summary.gpa4.toFixed(2)}), chỉ cần cải thiện ${recommended.length} môn cũ (${recommendedCredits} TC, an toàn trong quỹ 5%) lên ${assumedLetter} để kéo GPA → ${projectedGpa4.toFixed(2)}.`;
   } else {
-    summaryMessage = `Trong quỹ 5% còn lại (${remainingSafeBudget} TC), tổ hợp tối ưu ${recommended.length} môn (${recommendedCredits} TC) kéo GPA tối đa từ ${summary.gpa4.toFixed(2)} → ${projectedGpa4.toFixed(2)} (vẫn cần kết hợp điểm tốt ở các môn kỳ tới).`;
+    summaryMessage = `Trong quỹ 5% còn lại (${remainingSafeBudget} TC), tổ hợp tối ưu ${recommended.length} môn cũ (${recommendedCredits} TC) kéo ${baseLabel} từ ${summary.gpa4.toFixed(2)} → ${projectedGpa4.toFixed(2)} (cần giữ điểm tốt ở các môn kỳ này/kỳ tới).`;
   }
 
   return {
     recommended,
     allCandidates,
     recommendedCredits,
+    baselineGpa4: summary.gpa4,
     projectedGpa4,
     reachesTarget,
     remainingSafeBudget,
+    includedProjectedCount,
     summaryMessage,
   };
-}
-
-/** Giả lập GPA tích lũy khi cộng thêm các môn đang học kỳ hiện tại (What-If Simulator) */
-export function simulateWithInProgress(
-  subjects: GpaSubject[],
-  inProgress: InProgressSubject[],
-  programTotalCredits: number,
-  hasDisciplineWarning = false,
-): GpaSummary {
-  const virtualSubjects: GpaSubject[] = [
-    ...subjects,
-    ...inProgress
-      .filter((s) => s.credits > 0)
-      .map((s) => ({
-        id: `sim-${s.id}`,
-        code: s.code,
-        semester: s.semester,
-        name: s.name,
-        credits: s.credits,
-        score10: letterToMidScore10(s.projectedLetter),
-        letter: s.projectedLetter,
-        included: !isNonGpaCourse(s.name),
-      })),
-  ];
-
-  return calculateGpaSummary(virtualSubjects, {
-    programTotalCredits,
-    hasDisciplineWarning,
-  });
 }
 
 /** Thống kê GPA & số tín chỉ theo từng học kỳ (sắp xếp theo thứ tự thời gian tăng dần) */
@@ -518,6 +508,7 @@ export function computeSemesterStats(subjects: GpaSubject[]): SemesterStat[] {
         gpa4: credits > 0 ? Math.round((weighted / credits) * 100) / 100 : 0,
         credits,
         subjectCount: list.length,
+        hasProjected: list.some((s) => s.isProjected),
       };
     });
 }

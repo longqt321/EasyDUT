@@ -76,6 +76,15 @@ export function RetakeAdvisorPanel({
             <div className="text-xs space-y-1">
               <p className="font-semibold">{advice.summaryMessage}</p>
               <p className="text-muted-foreground">
+                {advice.includedProjectedCount > 0 && (
+                  <>
+                    Đã gộp{" "}
+                    <strong className="text-foreground">
+                      {advice.includedProjectedCount} môn kỳ này
+                    </strong>{" "}
+                    (nền GPA {advice.baselineGpa4.toFixed(2)}) ·{" "}
+                  </>
+                )}
                 Quỹ học lại/cải thiện an toàn còn lại:{" "}
                 <strong className="text-foreground">
                   {advice.remainingSafeBudget} TC

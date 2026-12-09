@@ -4,12 +4,12 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   BarChart3,
+  Calendar,
   GraduationCap,
   Info,
   ListChecks,
   Plus,
   Search,
-  Sliders,
   Sparkles,
   Trash2,
 } from "lucide-react";
@@ -23,12 +23,10 @@ import {
 import {
   GPA_SAMPLE_DATA,
   mergeGradeSubjects,
-  mergeInProgressSubjects,
   parseGradesText,
 } from "@/lib/tools/gpa-calculator/parser";
 import type {
   GpaSubject,
-  InProgressSubject,
   LetterGrade,
   ParseGradesResult,
 } from "@/lib/tools/gpa-calculator/types";
@@ -57,21 +55,35 @@ import { GradeScaleDialog } from "./_components/grade-scale-dialog";
 import { PasteGradesDialog } from "./_components/paste-grades-dialog";
 import { TargetPredictorCard } from "./_components/target-predictor-card";
 import { RetakeAdvisorPanel } from "./_components/retake-advisor-panel";
-import { WhatIfSimulatorPanel } from "./_components/what-if-simulator-panel";
 import { AnalyticsPanel } from "./_components/analytics-panel";
+
+interface LegacyInProgress {
+  id: string;
+  code?: string;
+  semester?: string;
+  name: string;
+  credits: number;
+  projectedLetter: LetterGrade;
+}
 
 interface StoredGpa {
   subjects: GpaSubject[];
-  inProgress?: InProgressSubject[];
+  /** Trường cũ từ bản trước — tự động migrate gộp vào subjects với isProjected = true */
+  inProgress?: LegacyInProgress[];
   programTotalCredits?: number;
   hasDisciplineWarning?: boolean;
   targetGpa: number;
   updatedAt: string;
 }
 
+interface StoredScheduleLite {
+  courses?: { code?: string; name: string; credits: number }[];
+}
+
+type StatusFilter = "all" | "graded" | "projected";
+
 export default function GpaCalculatorPage() {
   const [subjects, setSubjects] = useState<GpaSubject[]>([]);
-  const [inProgress, setInProgress] = useState<InProgressSubject[]>([]);
   const [programTotalCredits, setProgramTotalCredits] = useState(130);
   const [hasDisciplineWarning, setHasDisciplineWarning] = useState(false);
   const [targetGpa, setTargetGpa] = useState(3.2);
@@ -82,9 +94,11 @@ export default function GpaCalculatorPage() {
   const [newCredits, setNewCredits] = useState("3");
   const [newScore10, setNewScore10] = useState("");
   const [newLetter, setNewLetter] = useState<LetterGrade>("A");
+  const [newIsProjected, setNewIsProjected] = useState(false);
 
-  // Tìm kiếm & thông báo import
+  // Tìm kiếm, bộ lọc & thông báo
   const [query, setQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [importNotice, setImportNotice] = useState<string | null>(null);
   const [importWarnings, setImportWarnings] = useState<string[]>([]);
 
@@ -92,8 +106,24 @@ export default function GpaCalculatorPage() {
     const hydrate = () => {
       const saved = readStorage<StoredGpa | null>(STORAGE_KEYS.gpa, null);
       if (saved && Array.isArray(saved.subjects)) {
-        setSubjects(saved.subjects);
-        if (Array.isArray(saved.inProgress)) setInProgress(saved.inProgress);
+        let loaded = saved.subjects;
+        // Tự động migrate dữ liệu inProgress cũ (nếu có) vào chung danh sách subjects
+        if (Array.isArray(saved.inProgress) && saved.inProgress.length > 0) {
+          const migrated: GpaSubject[] = saved.inProgress.map((ip) => ({
+            id: ip.id,
+            code: ip.code,
+            semester: ip.semester,
+            name: ip.name,
+            credits: ip.credits,
+            score10: null,
+            letter: ip.projectedLetter ?? "B+",
+            included: !isNonGpaCourse(ip.name),
+            isRetake: false,
+            isProjected: true,
+          }));
+          loaded = mergeGradeSubjects(loaded, migrated).subjects;
+        }
+        setSubjects(loaded);
         if (typeof saved.programTotalCredits === "number") {
           setProgramTotalCredits(saved.programTotalCredits);
         }
@@ -114,7 +144,6 @@ export default function GpaCalculatorPage() {
       if (!hydrated) return;
       writeStorage<StoredGpa>(STORAGE_KEYS.gpa, {
         subjects: patch.subjects ?? subjects,
-        inProgress: patch.inProgress ?? inProgress,
         programTotalCredits: patch.programTotalCredits ?? programTotalCredits,
         hasDisciplineWarning:
           patch.hasDisciplineWarning ?? hasDisciplineWarning,
@@ -122,40 +151,55 @@ export default function GpaCalculatorPage() {
         updatedAt: new Date().toISOString(),
       });
     },
-    [
-      hasDisciplineWarning,
-      hydrated,
-      inProgress,
-      programTotalCredits,
-      subjects,
-      targetGpa,
-    ],
+    [hasDisciplineWarning, hydrated, programTotalCredits, subjects, targetGpa],
   );
 
-  const summary = useMemo(
+  const projectedCount = useMemo(
+    () => subjects.filter((s) => s.isProjected).length,
+    [subjects],
+  );
+  const gradedCount = subjects.length - projectedCount;
+
+  // GPA thực tế (chỉ các môn đã có điểm)
+  const actualSummary = useMemo(
     () =>
       calculateGpaSummary(subjects, {
         programTotalCredits,
         hasDisciplineWarning,
+        includeProjected: false,
+      }),
+    [subjects, programTotalCredits, hasDisciplineWarning],
+  );
+
+  // GPA dự kiến (bao gồm cả các môn đang học kỳ này)
+  const projectedSummary = useMemo(
+    () =>
+      calculateGpaSummary(subjects, {
+        programTotalCredits,
+        hasDisciplineWarning,
+        includeProjected: true,
       }),
     [subjects, programTotalCredits, hasDisciplineWarning],
   );
 
   const filteredSubjects = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return subjects;
-    return subjects.filter(
-      (s) =>
+    return subjects.filter((s) => {
+      if (statusFilter === "graded" && s.isProjected) return false;
+      if (statusFilter === "projected" && !s.isProjected) return false;
+      if (!q) return true;
+      return (
         s.name.toLowerCase().includes(q) ||
         (s.code?.toLowerCase().includes(q) ?? false) ||
-        (s.semester?.toLowerCase().includes(q) ?? false),
-    );
-  }, [subjects, query]);
+        (s.semester?.toLowerCase().includes(q) ?? false)
+      );
+    });
+  }, [subjects, query, statusFilter]);
 
   const handleImport = useCallback(
     (result: ParseGradesResult, mode: "replace" | "append") => {
       setImportWarnings(result.warnings);
-      if (result.subjects.length === 0 && result.inProgress.length === 0) {
+      if (result.subjects.length === 0) {
         setImportNotice(null);
         return;
       }
@@ -175,36 +219,67 @@ export default function GpaCalculatorPage() {
         mergedRetakes += merged.mergedRetakes;
       }
 
-      const nextInProgress =
-        mode === "replace"
-          ? result.inProgress
-          : mergeInProgressSubjects(inProgress, result.inProgress);
-
       setSubjects(nextSubjects);
-      setInProgress(nextInProgress);
-      persist({ subjects: nextSubjects, inProgress: nextInProgress });
+      persist({ subjects: nextSubjects });
 
       const details: string[] = [];
+      if (result.projectedCount > 0) {
+        details.push(
+          `gồm ${result.projectedCount} môn đang học kỳ này (mặc định dự kiến B+, có thể chỉnh trực tiếp)`,
+        );
+      }
       if (skippedDuplicates > 0) {
         details.push(`bỏ qua ${skippedDuplicates} dòng trùng do chụp gối ảnh`);
       }
       if (mergedRetakes > 0) {
         details.push(`phát hiện ${mergedRetakes} môn học lại/cải thiện`);
       }
-      if (result.inProgress.length > 0) {
-        details.push(
-          `chuyển ${result.inProgress.length} môn đang học sang tab Giả lập`,
-        );
-      }
 
       setImportNotice(
         `Đã ${mode === "replace" ? "nhập" : "gộp thêm"} ${addedCount} học phần${
-          details.length > 0 ? ` (${details.join(", ")})` : ""
+          details.length > 0 ? ` (${details.join("; ")})` : ""
         }.`,
       );
     },
-    [inProgress, persist, subjects],
+    [persist, subjects],
   );
+
+  const handleImportFromSchedule = () => {
+    const saved = readStorage<StoredScheduleLite | null>(
+      STORAGE_KEYS.schedule,
+      null,
+    );
+    const courses = Array.isArray(saved?.courses) ? saved.courses : [];
+    if (courses.length === 0) {
+      setImportNotice(
+        "Chưa tìm thấy môn nào trong Thời Khóa Biểu. Hãy parse TKB trước ở trang Thời Khóa Biểu.",
+      );
+      return;
+    }
+
+    const incoming: GpaSubject[] = courses
+      .filter((c) => c.name && c.credits > 0)
+      .map((c, idx) => ({
+        id: `tkb-${Date.now()}-${idx}`,
+        code: c.code,
+        name: c.name,
+        credits: c.credits,
+        score10: null,
+        letter: "B+",
+        included: !isNonGpaCourse(c.name),
+        isRetake: false,
+        isProjected: true,
+      }));
+
+    const merged = mergeGradeSubjects(subjects, incoming);
+    setSubjects(merged.subjects);
+    persist({ subjects: merged.subjects });
+    setImportNotice(
+      merged.addedCount > 0
+        ? `Đã gộp ${merged.addedCount} môn từ Thời Khóa Biểu hiện tại vào bảng điểm (trạng thái Đang học / Dự kiến).`
+        : "Các môn trong Thời Khóa Biểu đã có sẵn trong bảng điểm.",
+    );
+  };
 
   const handleAddSubject = (e: React.FormEvent) => {
     e.preventDefault();
@@ -213,7 +288,7 @@ export default function GpaCalculatorPage() {
     if (!trimmedName || !Number.isFinite(credits) || credits <= 0) return;
 
     const parsed10 =
-      newScore10.trim() !== ""
+      !newIsProjected && newScore10.trim() !== ""
         ? parseFloat(newScore10.replace(",", "."))
         : null;
     const valid10 =
@@ -232,7 +307,8 @@ export default function GpaCalculatorPage() {
       score10: valid10,
       letter,
       included: !isNonGpaCourse(trimmedName),
-      isRetake: letter === "F",
+      isRetake: !newIsProjected && letter === "F",
+      isProjected: newIsProjected,
     };
 
     const next = [item, ...subjects];
@@ -261,11 +337,13 @@ export default function GpaCalculatorPage() {
 
   const handleClearAll = () => {
     setSubjects([]);
-    setInProgress([]);
     setImportNotice(null);
     setImportWarnings([]);
     removeStorage(STORAGE_KEYS.gpa);
   };
+
+  const deltaGpa =
+    Math.round((projectedSummary.gpa4 - actualSummary.gpa4) * 100) / 100;
 
   return (
     <div className="mx-auto max-w-7xl px-4 py-6 md:py-8 space-y-6">
@@ -278,13 +356,21 @@ export default function GpaCalculatorPage() {
               Tính Điểm GPA, Quỹ Hạ Bằng 5% &amp; Tư Vấn Học Cải Thiện (DUT)
             </h1>
             <p className="text-muted-foreground text-sm mt-1">
-              Dán bảng điểm từ sv.dut.udn.vn hoặc gửi nhiều ảnh chụp màn hình —
-              tự khử trùng lặp, xét hạ bằng 5% và gợi ý môn nên cải thiện tối
-              ưu.
+              Quản lý chung cả môn đã có điểm &amp; môn đang học kỳ này — tự khử
+              trùng lặp nhiều ảnh, xét hạ bằng 5% và tối ưu môn cần cải thiện.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <PasteGradesDialog onImport={handleImport} />
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={handleImportFromSchedule}
+            >
+              <Calendar className="size-3.5" />
+              Lấy môn từ TKB
+            </Button>
             <Button
               type="button"
               variant="secondary"
@@ -299,45 +385,72 @@ export default function GpaCalculatorPage() {
         </CardContent>
       </Card>
 
-      {/* Bento Summary + Program / 5% Downgrade Predictor */}
+      {/* Bento Summary (Actual + Projected side-by-side) + Program / 5% Downgrade Predictor */}
       <div className="grid gap-4 lg:grid-cols-12">
         <div className="lg:col-span-6 grid gap-4 sm:grid-cols-3">
           <Card className="border-primary/25 bg-linear-to-br from-primary/10 via-card to-card">
             <CardContent className="p-5 flex flex-col justify-between h-full">
               <span className="text-xs font-semibold uppercase text-primary">
-                GPA Tích lũy (Hệ 4)
+                GPA Thực tế (Hệ 4)
               </span>
               <div className="mt-3 space-y-1.5">
                 <p className="text-4xl font-bold tracking-tight tabular-nums text-foreground">
-                  {summary.gpa4.toFixed(2)}
+                  {actualSummary.gpa4.toFixed(2)}
                 </p>
                 <div className="flex flex-wrap items-center gap-1.5">
                   <Badge
-                    variant={summary.isDowngraded ? "destructive" : "default"}
+                    variant={
+                      actualSummary.isDowngraded ? "destructive" : "default"
+                    }
                   >
-                    {summary.effectiveDegree}
+                    {actualSummary.effectiveDegree}
                   </Badge>
-                  {summary.isDowngraded && (
+                  {actualSummary.isDowngraded && (
                     <span className="text-[11px] text-rose-600 dark:text-rose-400 font-medium">
-                      (hạ từ {summary.classification})
+                      (hạ từ {actualSummary.classification})
                     </span>
                   )}
                 </div>
+                <p className="text-[11px] text-muted-foreground">
+                  TB hệ 10: {actualSummary.gpa10.toFixed(2)} ({actualSummary.countedCredits} TC)
+                </p>
               </div>
             </CardContent>
           </Card>
 
-          <Card>
+          <Card className={projectedCount > 0 ? "border-emerald-500/30 bg-emerald-500/5" : ""}>
             <CardContent className="p-5 flex flex-col justify-between h-full">
-              <span className="text-xs font-semibold uppercase text-muted-foreground">
-                Điểm TB (Hệ 10)
+              <span className="text-xs font-semibold uppercase text-emerald-700 dark:text-emerald-400">
+                GPA Dự kiến (+kỳ này)
               </span>
-              <div className="mt-3">
-                <p className="text-4xl font-bold tracking-tight tabular-nums text-foreground">
-                  {summary.gpa10.toFixed(2)}
-                </p>
-                <p className="text-xs text-muted-foreground mt-2">
-                  Tính trên {summary.countedCredits} tín chỉ
+              <div className="mt-3 space-y-1.5">
+                <div className="flex items-baseline gap-1.5">
+                  <p className="text-4xl font-bold tracking-tight tabular-nums text-foreground">
+                    {projectedSummary.gpa4.toFixed(2)}
+                  </p>
+                  {projectedCount > 0 && deltaGpa !== 0 && (
+                    <span
+                      className={`text-xs font-bold tabular-nums ${
+                        deltaGpa > 0
+                          ? "text-emerald-600 dark:text-emerald-400"
+                          : "text-rose-600 dark:text-rose-400"
+                      }`}
+                    >
+                      {deltaGpa > 0 ? `+${deltaGpa.toFixed(2)}` : deltaGpa.toFixed(2)}
+                    </span>
+                  )}
+                </div>
+                <Badge
+                  variant={
+                    projectedSummary.isDowngraded ? "destructive" : "success"
+                  }
+                >
+                  {projectedSummary.effectiveDegree}
+                </Badge>
+                <p className="text-[11px] text-muted-foreground">
+                  {projectedCount > 0
+                    ? `Gộp thêm ${projectedCount} môn kỳ này`
+                    : "Chưa có môn kỳ này"}
                 </p>
               </div>
             </CardContent>
@@ -350,14 +463,20 @@ export default function GpaCalculatorPage() {
               </span>
               <div className="mt-3">
                 <p className="text-4xl font-bold tracking-tight tabular-nums text-foreground">
-                  {summary.passedCredits}
+                  {projectedSummary.passedCredits}
                   <span className="text-base font-normal text-muted-foreground">
                     /{programTotalCredits}
                   </span>
                 </p>
                 <p className="text-xs text-muted-foreground mt-2">
-                  Còn {summary.remainingCredits} TC ({summary.progressPercent}%)
+                  Còn {projectedSummary.remainingCredits} TC (
+                  {projectedSummary.progressPercent}%)
                 </p>
+                {projectedCount > 0 && (
+                  <p className="text-[11px] text-muted-foreground mt-0.5">
+                    Đã qua: {actualSummary.passedCredits} TC
+                  </p>
+                )}
               </div>
             </CardContent>
           </Card>
@@ -365,7 +484,7 @@ export default function GpaCalculatorPage() {
 
         <div className="lg:col-span-6">
           <TargetPredictorCard
-            summary={summary}
+            summary={projectedSummary}
             programTotalCredits={programTotalCredits}
             hasDisciplineWarning={hasDisciplineWarning}
             targetGpa={targetGpa}
@@ -408,25 +527,21 @@ export default function GpaCalculatorPage() {
         </Alert>
       )}
 
-      {/* Main 4-Tab Workspace */}
+      {/* Clean 3-Tab Workspace */}
       <Tabs defaultValue="grades" className="space-y-4">
         <TabsList className="flex-wrap h-auto">
           <TabsTrigger value="grades">
             <ListChecks className="size-4" />
             Bảng điểm ({subjects.length})
+            {projectedCount > 0 && (
+              <Badge variant="default" className="ml-0.5">
+                +{projectedCount} kỳ này
+              </Badge>
+            )}
           </TabsTrigger>
           <TabsTrigger value="advisor">
             <Sparkles className="size-4" />
             Tư vấn học cải thiện
-          </TabsTrigger>
-          <TabsTrigger value="whatif">
-            <Sliders className="size-4" />
-            Giả lập kỳ này
-            {inProgress.length > 0 && (
-              <Badge variant="default" className="ml-0.5">
-                {inProgress.length}
-              </Badge>
-            )}
           </TabsTrigger>
           <TabsTrigger value="analytics">
             <BarChart3 className="size-4" />
@@ -434,7 +549,7 @@ export default function GpaCalculatorPage() {
           </TabsTrigger>
         </TabsList>
 
-        {/* Tab 1: Multi-Image Scan + Manual Add + Grade Table */}
+        {/* Tab 1: Unified Multi-Image Scan + Manual Add + Unified Grade Table */}
         <TabsContent value="grades" className="space-y-4">
           <Card>
             <CardContent className="p-5 sm:p-6">
@@ -451,9 +566,20 @@ export default function GpaCalculatorPage() {
 
           <Card>
             <CardHeader className="pb-3">
-              <CardTitle className="text-sm font-semibold">
-                Thêm học phần thủ công
-              </CardTitle>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <CardTitle className="text-sm font-semibold">
+                  Thêm học phần thủ công
+                </CardTitle>
+                <label className="inline-flex items-center gap-1.5 text-xs text-muted-foreground cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={newIsProjected}
+                    onChange={(e) => setNewIsProjected(e.target.checked)}
+                    className="size-3.5 accent-primary"
+                  />
+                  <span>Môn đang học kỳ này (dự kiến)</span>
+                </label>
+              </div>
             </CardHeader>
             <CardContent>
               <form
@@ -500,7 +626,7 @@ export default function GpaCalculatorPage() {
                     htmlFor="new-subject-score10"
                     className="text-xs text-muted-foreground"
                   >
-                    Điểm hệ 10 (tùy chọn)
+                    Điểm hệ 10
                   </label>
                   <Input
                     id="new-subject-score10"
@@ -508,8 +634,9 @@ export default function GpaCalculatorPage() {
                     step="0.1"
                     min="0"
                     max="10"
-                    placeholder="VD: 8.5"
-                    value={newScore10}
+                    placeholder={newIsProjected ? "Dự kiến" : "VD: 8.5"}
+                    disabled={newIsProjected}
+                    value={newIsProjected ? "" : newScore10}
                     onChange={(e) => {
                       const val = e.target.value;
                       setNewScore10(val);
@@ -523,7 +650,7 @@ export default function GpaCalculatorPage() {
 
                 <div className="sm:col-span-2 space-y-1">
                   <span className="block text-xs text-muted-foreground">
-                    Điểm chữ
+                    {newIsProjected ? "Điểm dự kiến" : "Điểm chữ"}
                   </span>
                   <Select
                     value={newLetter}
@@ -558,14 +685,48 @@ export default function GpaCalculatorPage() {
           <Card>
             <CardContent className="p-5 sm:p-6 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="relative w-full sm:w-72">
-                  <Search className="size-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2" />
-                  <Input
-                    placeholder="Tìm theo tên, mã môn hoặc học kỳ..."
-                    value={query}
-                    onChange={(e) => setQuery(e.target.value)}
-                    className="pl-9 h-9 text-xs"
-                  />
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="relative w-full sm:w-64">
+                    <Search className="size-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2" />
+                    <Input
+                      placeholder="Tìm tên, mã môn, học kỳ..."
+                      value={query}
+                      onChange={(e) => setQuery(e.target.value)}
+                      className="pl-9 h-9 text-xs"
+                    />
+                  </div>
+
+                  {/* Quick filter pills */}
+                  <div className="flex items-center gap-1">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant={statusFilter === "all" ? "default" : "secondary"}
+                      onClick={() => setStatusFilter("all")}
+                    >
+                      Tất cả ({subjects.length})
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant={
+                        statusFilter === "graded" ? "default" : "secondary"
+                      }
+                      onClick={() => setStatusFilter("graded")}
+                    >
+                      Đã có điểm ({gradedCount})
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant={
+                        statusFilter === "projected" ? "default" : "secondary"
+                      }
+                      onClick={() => setStatusFilter("projected")}
+                    >
+                      Kỳ này ({projectedCount})
+                    </Button>
+                  </div>
                 </div>
 
                 {subjects.length > 0 && (
@@ -577,7 +738,7 @@ export default function GpaCalculatorPage() {
                     className="text-rose-600 hover:text-rose-700 dark:text-rose-400"
                   >
                     <Trash2 className="size-3.5" />
-                    Xóa toàn bộ bảng điểm
+                    Xóa toàn bộ
                   </Button>
                 )}
               </div>
@@ -588,7 +749,7 @@ export default function GpaCalculatorPage() {
                   <p className="text-sm">
                     {subjects.length === 0
                       ? 'Chưa có học phần nào. Chọn/dán nhiều ảnh bảng điểm, bấm "Dán bảng điểm SV" hoặc "Dữ liệu mẫu".'
-                      : "Không tìm thấy học phần phù hợp với từ khóa."}
+                      : "Không tìm thấy học phần phù hợp với bộ lọc."}
                   </p>
                 </div>
               ) : (
@@ -618,9 +779,11 @@ export default function GpaCalculatorPage() {
                         <tr
                           key={sub.id}
                           className={
-                            sub.included
-                              ? "hover:bg-muted/40 transition-colors"
-                              : "bg-muted/30 opacity-65"
+                            !sub.included
+                              ? "bg-muted/30 opacity-65"
+                              : sub.isProjected
+                                ? "bg-primary/5 hover:bg-primary/10 transition-colors"
+                                : "hover:bg-muted/40 transition-colors"
                           }
                         >
                           <td className="p-3 text-center">
@@ -639,22 +802,37 @@ export default function GpaCalculatorPage() {
                           <td className="p-3 text-center">
                             <input
                               type="checkbox"
-                              checked={Boolean(sub.isRetake || sub.letter === "F")}
-                              disabled={sub.letter === "F"}
+                              checked={Boolean(
+                                !sub.isProjected &&
+                                  (sub.isRetake || sub.letter === "F"),
+                              )}
+                              disabled={Boolean(
+                                sub.isProjected || sub.letter === "F",
+                              )}
                               onChange={(e) =>
                                 handleUpdateSubject(sub.id, {
                                   isRetake: e.target.checked,
                                 })
                               }
                               aria-label={`Đánh dấu học lại/cải thiện cho ${sub.name}`}
-                              className="size-4 accent-amber-500 cursor-pointer disabled:opacity-60"
+                              className="size-4 accent-amber-500 cursor-pointer disabled:opacity-40"
                             />
                           </td>
                           <td className="p-3">
-                            <div className="font-semibold text-foreground">
-                              {sub.name}
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-semibold text-foreground">
+                                {sub.name}
+                              </span>
+                              {sub.isProjected && (
+                                <Badge
+                                  variant="default"
+                                  className="text-[10px] px-1.5 py-0"
+                                >
+                                  Đang học · Dự kiến
+                                </Badge>
+                              )}
                             </div>
-                            <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
+                            <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground mt-0.5">
                               {sub.code && (
                                 <span className="font-mono">{sub.code}</span>
                               )}
@@ -684,7 +862,7 @@ export default function GpaCalculatorPage() {
                               step="0.1"
                               min="0"
                               max="10"
-                              placeholder="—"
+                              placeholder={sub.isProjected ? "Dự kiến" : "—"}
                               value={sub.score10 ?? ""}
                               onChange={(e) => {
                                 const raw = e.target.value;
@@ -697,6 +875,7 @@ export default function GpaCalculatorPage() {
                                   handleUpdateSubject(sub.id, {
                                     score10: Math.round(n * 10) / 10,
                                     letter: score10ToLetter(n),
+                                    isProjected: false,
                                   });
                                 }
                               }}
@@ -751,7 +930,7 @@ export default function GpaCalculatorPage() {
           </Card>
         </TabsContent>
 
-        {/* Tab 2: 0/1 Knapsack Retake Advisor */}
+        {/* Tab 2: 0/1 Knapsack Retake Advisor (incorporating current-semester data) */}
         <TabsContent value="advisor">
           <RetakeAdvisorPanel
             subjects={subjects}
@@ -760,26 +939,11 @@ export default function GpaCalculatorPage() {
           />
         </TabsContent>
 
-        {/* Tab 3: What-If Simulator */}
-        <TabsContent value="whatif">
-          <WhatIfSimulatorPanel
-            subjects={subjects}
-            currentSummary={summary}
-            inProgress={inProgress}
-            programTotalCredits={programTotalCredits}
-            hasDisciplineWarning={hasDisciplineWarning}
-            onChangeInProgress={(next) => {
-              setInProgress(next);
-              persist({ inProgress: next });
-            }}
-          />
-        </TabsContent>
-
-        {/* Tab 4: Analytics & Radar */}
+        {/* Tab 3: Analytics & Radar */}
         <TabsContent value="analytics">
           <AnalyticsPanel
             subjects={subjects}
-            summary={summary}
+            summary={projectedSummary}
             programTotalCredits={programTotalCredits}
           />
         </TabsContent>

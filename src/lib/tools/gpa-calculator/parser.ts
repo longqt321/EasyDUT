@@ -7,7 +7,6 @@ import {
 } from "./engine";
 import type {
   GpaSubject,
-  InProgressSubject,
   LetterGrade,
   ParseGradesResult,
 } from "./types";
@@ -134,6 +133,17 @@ export function mergeGradeSubjects(
       continue;
     }
 
+    // Nếu bản cũ là "Đang học (dự kiến)" và bản mới đã có điểm thật → nâng cấp lên điểm thật, KHÔNG tính học lại
+    if (prev.isProjected && !candidate.isProjected) {
+      map.set(key, { ...candidate, id: prev.id, isProjected: false });
+      continue;
+    }
+    // Ngược lại nếu bản cũ đã có điểm thật và bản mới là dự kiến cùng kỳ → bỏ qua
+    if (!prev.isProjected && candidate.isProjected) {
+      skippedDuplicates++;
+      continue;
+    }
+
     // Học lại / học cải thiện thật: giữ điểm cao nhất và đánh dấu isRetake = true (tính vào quỹ 5%)
     mergedRetakes++;
     const prevRank = letterToScore4(prev.letter) * 100 + (prev.score10 ?? 0);
@@ -153,26 +163,6 @@ export function mergeGradeSubjects(
     skippedDuplicates,
     mergedRetakes,
   };
-}
-
-/**
- * Gộp danh sách môn đang học (What-If) không trùng lặp.
- */
-export function mergeInProgressSubjects(
-  existing: InProgressSubject[],
-  incoming: InProgressSubject[],
-): InProgressSubject[] {
-  const map = new Map<string, InProgressSubject>();
-  for (const s of existing) {
-    map.set(getCourseDedupKey(s), s);
-  }
-  for (const s of incoming) {
-    const key = getCourseDedupKey(s);
-    if (!map.has(key)) {
-      map.set(key, s);
-    }
-  }
-  return Array.from(map.values());
 }
 
 function tryParseDutPortalRow(
@@ -248,11 +238,11 @@ export function parseGradesText(text: string): ParseGradesResult {
   if (!text?.trim()) {
     return {
       subjects: [],
-      inProgress: [],
       warnings: [],
       skippedDuplicates: 0,
       mergedRetakes: 0,
-      skippedUngraded: 0,
+      projectedCount: 0,
+      skippedZeroCredits: 0,
     };
   }
 
@@ -263,9 +253,8 @@ export function parseGradesText(text: string): ParseGradesResult {
   });
 
   const warnings: string[] = [];
-  const rawGraded: GpaSubject[] = [];
-  const rawInProgress: InProgressSubject[] = [];
-  let skippedUngraded = 0;
+  const rawSubjects: GpaSubject[] = [];
+  let skippedZeroCredits = 0;
   let seq = 1;
 
   for (const rawRow of parsed.data) {
@@ -277,25 +266,27 @@ export function parseGradesText(text: string): ParseGradesResult {
     const dutRow = tryParseDutPortalRow(cells);
     if (dutRow) {
       if (dutRow.kind === "skip") {
-        skippedUngraded++;
+        skippedZeroCredits++;
         continue;
       }
       if (dutRow.kind === "in_progress") {
-        skippedUngraded++;
-        if (!isNonGpaCourse(dutRow.name)) {
-          rawInProgress.push({
-            id: `ip-${seq++}-${Date.now()}`,
-            code: dutRow.code,
-            semester: dutRow.semester,
-            name: dutRow.name,
-            credits: dutRow.credits,
-            projectedLetter: "B+",
-          });
-        }
+        // Gộp thẳng môn đang học kỳ này vào danh sách chung ở trạng thái dự kiến (mặc định B+)
+        rawSubjects.push({
+          id: `proj-${seq++}-${Date.now()}`,
+          code: dutRow.code,
+          semester: dutRow.semester,
+          name: dutRow.name,
+          credits: dutRow.credits,
+          score10: null,
+          letter: "B+",
+          included: !isNonGpaCourse(dutRow.name),
+          isRetake: false,
+          isProjected: true,
+        });
         continue;
       }
 
-      rawGraded.push({
+      rawSubjects.push({
         id: `sub-${seq++}-${Date.now()}`,
         code: dutRow.code,
         semester: dutRow.semester,
@@ -305,6 +296,7 @@ export function parseGradesText(text: string): ParseGradesResult {
         letter: dutRow.letter,
         included: !isNonGpaCourse(dutRow.name),
         isRetake: dutRow.letter === "F",
+        isProjected: false,
       });
       continue;
     }
@@ -346,7 +338,7 @@ export function parseGradesText(text: string): ParseGradesResult {
     }
 
     if (credits === 0) {
-      skippedUngraded++;
+      skippedZeroCredits++;
       continue;
     }
 
@@ -372,16 +364,17 @@ export function parseGradesText(text: string): ParseGradesResult {
     }
 
     if (!letter) {
-      skippedUngraded++;
-      if (!isNonGpaCourse(name)) {
-        rawInProgress.push({
-          id: `ip-${seq++}-${Date.now()}`,
-          code,
-          name,
-          credits,
-          projectedLetter: "B+",
-        });
-      }
+      rawSubjects.push({
+        id: `proj-${seq++}-${Date.now()}`,
+        code,
+        name,
+        credits,
+        score10: null,
+        letter: "B+",
+        included: !isNonGpaCourse(name),
+        isRetake: false,
+        isProjected: true,
+      });
       continue;
     }
 
@@ -397,7 +390,7 @@ export function parseGradesText(text: string): ParseGradesResult {
       }
     }
 
-    rawGraded.push({
+    rawSubjects.push({
       id: `sub-${seq++}-${Date.now()}`,
       code,
       name,
@@ -406,17 +399,19 @@ export function parseGradesText(text: string): ParseGradesResult {
       letter,
       included: !isNonGpaCourse(name),
       isRetake: letter === "F",
+      isProjected: false,
     });
   }
 
-  const merged = mergeGradeSubjects([], rawGraded);
+  const merged = mergeGradeSubjects([], rawSubjects);
+  const projectedCount = merged.subjects.filter((s) => s.isProjected).length;
 
   return {
     subjects: merged.subjects,
-    inProgress: mergeInProgressSubjects([], rawInProgress),
     warnings,
     skippedDuplicates: merged.skippedDuplicates,
     mergedRetakes: merged.mergedRetakes,
-    skippedUngraded,
+    projectedCount,
+    skippedZeroCredits,
   };
 }

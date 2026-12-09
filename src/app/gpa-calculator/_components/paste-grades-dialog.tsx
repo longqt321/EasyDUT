@@ -32,7 +32,7 @@ export function PasteGradesDialog({ onImport }: PasteGradesDialogProps) {
   const handleApply = (mode: "replace" | "append") => {
     const result = parseGradesText(raw);
     onImport(result, mode);
-    if (result.subjects.length > 0 || result.inProgress.length > 0) {
+    if (result.subjects.length > 0) {
       setOpen(false);
       setRaw("");
     }
@@ -52,7 +52,8 @@ export function PasteGradesDialog({ onImport }: PasteGradesDialogProps) {
           <DialogDescription>
             Hỗ trợ copy bảng điểm 18 cột từ sv.dut.udn.vn, chọn nhiều ảnh chụp
             màn hình hoặc dán nối tiếp bằng Ctrl+V (tự khử trùng lặp giữa các
-            ảnh và giữ lại môn kỳ hiện tại cho chế độ Giả lập).
+            ảnh và gộp cả môn đang học kỳ này vào bảng điểm ở trạng thái dự
+            kiến).
           </DialogDescription>
         </DialogHeader>
 

@@ -124,8 +124,13 @@ export function AnalyticsPanel({
                   return (
                     <div key={sem.semester} className="space-y-1">
                       <div className="flex items-center justify-between text-xs">
-                        <span className="font-mono font-medium text-foreground">
+                        <span className="font-mono font-medium text-foreground flex items-center gap-1.5">
                           Kỳ {sem.semester}
+                          {sem.hasProjected && (
+                            <Badge variant="default" className="text-[10px] px-1.5 py-0">
+                              Dự kiến
+                            </Badge>
+                          )}
                         </span>
                         <span className="text-muted-foreground tabular-nums">
                           <strong className="text-foreground">

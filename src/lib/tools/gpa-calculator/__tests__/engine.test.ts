@@ -8,7 +8,6 @@ import {
   isNonGpaCourse,
   predictTargetGpa,
   score10ToLetter,
-  simulateWithInProgress,
 } from "../engine";
 import type { GpaSubject } from "../types";
 
@@ -108,23 +107,30 @@ describe("DUT GPA grading engine", () => {
     expect(advice.projectedGpa4).toBeGreaterThan(3.5);
   });
 
-  it("simulates What-If in-progress courses and computes semester GPA trend", () => {
+  it("incorporates projected current-semester courses into baseline GPA & Retake Advisor without recommending retaking them", () => {
     const subjects: GpaSubject[] = [
-      { id: "1", semester: "1/2023-2024", name: "Môn 1", credits: 3, score10: 7.5, letter: "B", included: true },
-      { id: "2", semester: "2/2023-2024", name: "Môn 2", credits: 3, score10: 9.0, letter: "A", included: true },
+      { id: "1", semester: "1/2023-2024", name: "Triết học", credits: 3, score10: 5.2, letter: "D+", included: true, isProjected: false },
+      { id: "2", semester: "2/2023-2024", name: "Môn 2", credits: 3, score10: 9.0, letter: "A", included: true, isProjected: false },
+      { id: "3", semester: "1/2026-2027", name: "Kiểm thử phần mềm", credits: 3, score10: null, letter: "C", included: true, isProjected: true },
     ];
-    const sim = simulateWithInProgress(
-      subjects,
-      [{ id: "ip1", name: "Môn 3", credits: 3, projectedLetter: "A" }],
-      130,
-    );
-    expect(sim.gpa4).toBe(3.67);
-    expect(sim.remainingCredits).toBe(121);
+
+    const actual = calculateGpaSummary(subjects, { programTotalCredits: 130, includeProjected: false });
+    const projected = calculateGpaSummary(subjects, { programTotalCredits: 130, includeProjected: true });
+    expect(actual.countedCredits).toBe(6);
+    expect(projected.countedCredits).toBe(9);
+    expect(projected.gpa4).toBe(2.5); // (4.5 + 12 + 6) / 9 = 2.5
+
+    // Retake Advisor uses projected baseline (including Kiểm thử phần mềm)
+    // and NEVER suggests retaking Kiểm thử phần mềm (isProjected = true)!
+    const advice = adviseRetakes(subjects, 3.2, 130, "A");
+    expect(advice.includedProjectedCount).toBe(1);
+    expect(advice.baselineGpa4).toBe(2.5);
+    expect(advice.allCandidates.map((c) => c.subject.name)).not.toContain("Kiểm thử phần mềm");
+    expect(advice.recommended.map((c) => c.subject.name)).toContain("Triết học");
 
     const semStats = computeSemesterStats(subjects);
-    expect(semStats).toHaveLength(2);
-    expect(semStats[0].semester).toBe("1/2023-2024");
-    expect(semStats[0].gpa4).toBe(3.0);
-    expect(semStats[1].gpa4).toBe(4.0);
+    expect(semStats).toHaveLength(3);
+    expect(semStats[2].semester).toBe("1/2026-2027");
+    expect(semStats[2].hasProjected).toBe(true);
   });
 });

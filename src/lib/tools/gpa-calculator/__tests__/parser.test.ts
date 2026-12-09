@@ -38,28 +38,34 @@ describe("parseGradesText", () => {
 
     const result = parseGradesText(dutTranscript);
     expect(result.warnings).toEqual([]);
-    expect(result.skippedUngraded).toBe(2); // Kiểm thử phần mềm (chưa có điểm tổng kết) + TH 0TC
-    expect(result.subjects).toHaveLength(3);
+    expect(result.skippedZeroCredits).toBe(1); // TH 0TC
+    expect(result.projectedCount).toBe(1); // Kiểm thử phần mềm (đang học kỳ này)
+    expect(result.subjects).toHaveLength(4);
     expect(result.subjects[0]).toMatchObject({
+      name: "Kiểm thử phần mềm",
+      credits: 2,
+      isProjected: true,
+      letter: "B+",
+    });
+    expect(result.subjects[1]).toMatchObject({
       name: "Công nghệ phần mềm",
       credits: 2,
       score10: 8.0,
       letter: "B+",
+      isProjected: false,
     });
-    expect(result.subjects[1]).toMatchObject({
+    expect(result.subjects[2]).toMatchObject({
       name: "Lập trình mạng",
       credits: 2.5,
       score10: 9.1,
       letter: "A",
     });
-    expect(result.subjects[2]).toMatchObject({
+    expect(result.subjects[3]).toMatchObject({
       name: "Cấu trúc dữ liệu",
       credits: 2,
       score10: 9.5,
       letter: "A+",
     });
-    expect(result.inProgress).toHaveLength(1);
-    expect(result.inProgress[0].name).toBe("Kiểm thử phần mềm");
   });
 
   it("distinguishes multi-screenshot overlap duplicates from real retakes", () => {
