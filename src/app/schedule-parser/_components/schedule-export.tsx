@@ -139,12 +139,15 @@ export function ScheduleExport({
       {error && <span className="text-xs text-destructive">{error}</span>}
 
       {exporting && (
-        <div
-          ref={exportRef}
-          aria-hidden
-          className="fixed top-0 -left-[9999px] w-[1100px] bg-background p-4 [&>div]:block!"
-        >
-          <ScheduleGrid courses={visibleCourses} conflicts={conflicts} />
+        // Wrapper đẩy ra ngoài màn hình; node được chụp phải nằm trong wrapper
+        // (không có offset), nếu không html-to-image sao chép cả `left: -9999px`.
+        <div aria-hidden className="fixed top-0 -left-[9999px]">
+          <div
+            ref={exportRef}
+            className="w-[1100px] bg-background p-4 [&>div]:block!"
+          >
+            <ScheduleGrid courses={visibleCourses} conflicts={conflicts} />
+          </div>
         </div>
       )}
     </div>
