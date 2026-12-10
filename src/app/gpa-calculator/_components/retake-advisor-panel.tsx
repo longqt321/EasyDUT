@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { Input } from "@/components/ui/input";
 import {
   ArrowRight,
   Award,
@@ -39,11 +40,16 @@ export function RetakeAdvisorPanel({
   hasDisciplineWarning,
 }: RetakeAdvisorPanelProps) {
   const [assumedLetter, setAssumedLetter] = useState<LetterGrade>("A");
+  const [maxCredits, setMaxCredits] = useState("9");
+  const [excludedTerm, setExcludedTerm] = useState("");
 
   const advice = useMemo(
     () =>
-      adviseRetakes(subjects, targetGpa, programTotalCredits, assumedLetter),
-    [subjects, targetGpa, programTotalCredits, assumedLetter],
+      adviseRetakes(subjects, targetGpa, programTotalCredits, assumedLetter, {
+        maxCredits: Number(maxCredits) || 9,
+        excludeNameContains: excludedTerm,
+      }),
+    [subjects, targetGpa, programTotalCredits, assumedLetter, maxCredits, excludedTerm],
   );
 
   const recommendedIds = useMemo(
@@ -60,18 +66,50 @@ export function RetakeAdvisorPanel({
               <Sparkles className="size-4 text-primary" />
               Tư vấn môn nên học cải thiện (tối ưu trong quỹ 5% an toàn)
             </CardTitle>
-            <div className="flex flex-wrap gap-1.5">
-              {ASSUMED_OPTIONS.map((opt) => (
-                <Button
-                  key={opt.letter}
-                  type="button"
-                  size="sm"
-                  variant={assumedLetter === opt.letter ? "default" : "secondary"}
-                  onClick={() => setAssumedLetter(opt.letter)}
-                >
-                  {opt.label}
-                </Button>
-              ))}
+          </div>
+          <div className="flex flex-wrap items-end gap-3 text-xs">
+            <div className="space-y-1">
+              <label htmlFor="retake-max-credits" className="text-muted-foreground">
+                Tối đa (TC)
+              </label>
+              <Input
+                id="retake-max-credits"
+                type="number"
+                min={1}
+                max={9}
+                step={1}
+                value={maxCredits}
+                onChange={(e) => setMaxCredits(e.target.value)}
+                className="h-9 w-20"
+              />
+            </div>
+            <div className="min-w-48 flex-1 space-y-1">
+              <label htmlFor="retake-exclude" className="text-muted-foreground">
+                Loại môn theo tên (vd: tiếng Nhật)
+              </label>
+              <Input
+                id="retake-exclude"
+                value={excludedTerm}
+                onChange={(e) => setExcludedTerm(e.target.value)}
+                placeholder="Để trống = không loại"
+                className="h-9"
+              />
+            </div>
+            <div className="space-y-1">
+              <span className="block text-muted-foreground">Điểm giả định</span>
+              <div className="flex flex-wrap gap-1.5">
+                {ASSUMED_OPTIONS.map((opt) => (
+                  <Button
+                    key={opt.letter}
+                    type="button"
+                    size="sm"
+                    variant={assumedLetter === opt.letter ? "default" : "secondary"}
+                    onClick={() => setAssumedLetter(opt.letter)}
+                  >
+                    {opt.label}
+                  </Button>
+                ))}
+              </div>
             </div>
           </div>
         </CardHeader>
@@ -257,6 +295,8 @@ export function RetakeAdvisorPanel({
         programTotalCredits={programTotalCredits}
         hasDisciplineWarning={hasDisciplineWarning}
         assumedRetakeLetter={assumedLetter}
+        maxRetakeCredits={Number(maxCredits) || 9}
+        excludeNameContains={excludedTerm}
       />
     </div>
   );

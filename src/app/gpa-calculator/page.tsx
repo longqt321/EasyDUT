@@ -40,6 +40,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Alert } from "@/components/ui/alert";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   Select,
   SelectContent,
@@ -475,11 +476,13 @@ export default function GpaCalculatorPage() {
         </Alert>
       )}
 
-      <details open={subjects.length === 0} className="group">
-        <summary className="cursor-pointer text-sm font-medium text-foreground">
-          Quét ảnh bảng điểm
-        </summary>
-        <div className="mt-3">
+      <Tabs defaultValue="grades">
+        <TabsList className="flex h-auto w-full flex-wrap justify-start">
+          <TabsTrigger value="grades">Bảng điểm</TabsTrigger>
+          <TabsTrigger value="advisor">Học cải thiện</TabsTrigger>
+          <TabsTrigger value="analytics">Biểu đồ</TabsTrigger>
+        </TabsList>
+        <TabsContent value="grades" className="space-y-4">
           <Card>
             <CardContent className="p-5 sm:p-6">
               <DocumentImportZone
@@ -492,15 +495,6 @@ export default function GpaCalculatorPage() {
               />
             </CardContent>
           </Card>
-        </div>
-      </details>
-
-      <details className="group">
-        <summary className="cursor-pointer text-sm font-medium text-foreground">
-          Thêm học phần thủ công
-        </summary>
-        <div className="mt-3">
-
           <Card>
             <CardHeader className="pb-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -618,9 +612,6 @@ export default function GpaCalculatorPage() {
               </form>
             </CardContent>
           </Card>
-
-        </div>
-      </details>
 
           <Card>
             <CardContent className="p-5 sm:p-6 space-y-4">
@@ -744,11 +735,8 @@ export default function GpaCalculatorPage() {
             </CardContent>
           </Card>
 
-      <details className="group">
-        <summary className="cursor-pointer text-sm font-medium text-foreground">
-          Nâng cao: mục tiêu, học cải thiện, biểu đồ
-        </summary>
-        <div className="mt-3 space-y-4">
+        </TabsContent>
+        <TabsContent value="advisor" className="space-y-4">
           <TargetPredictorCard
             summary={projectedSummary}
             programTotalCredits={programTotalCredits}
@@ -773,13 +761,15 @@ export default function GpaCalculatorPage() {
             programTotalCredits={programTotalCredits}
             hasDisciplineWarning={hasDisciplineWarning}
           />
+        </TabsContent>
+        <TabsContent value="analytics">
           <AnalyticsPanel
             subjects={subjects}
             summary={projectedSummary}
             programTotalCredits={programTotalCredits}
           />
-        </div>
-      </details>
+        </TabsContent>
+      </Tabs>
     </div>
   );
 }

@@ -26,6 +26,8 @@ interface GraduationScenarioPanelProps {
   programTotalCredits: number;
   hasDisciplineWarning?: boolean;
   assumedRetakeLetter: LetterGrade;
+  maxRetakeCredits?: number;
+  excludeNameContains?: string;
 }
 
 function ScenarioCell({
@@ -138,14 +140,18 @@ export function GraduationScenarioPanel({
   programTotalCredits,
   hasDisciplineWarning,
   assumedRetakeLetter,
+  maxRetakeCredits = 9,
+  excludeNameContains = "",
 }: GraduationScenarioPanelProps) {
   const scenarios = useMemo(
     () =>
       computeGraduationScenarios(subjects, programTotalCredits, {
         hasDisciplineWarning,
         assumedRetakeLetter,
+        maxRetakeCredits,
+        excludeNameContains,
       }),
-    [subjects, programTotalCredits, hasDisciplineWarning, assumedRetakeLetter],
+    [subjects, programTotalCredits, hasDisciplineWarning, assumedRetakeLetter, maxRetakeCredits, excludeNameContains],
   );
 
   return (
@@ -156,7 +162,7 @@ export function GraduationScenarioPanel({
           Kịch bản tốt nhất & sàn an toàn theo mốc bằng
         </CardTitle>
         <p className="text-xs text-muted-foreground">
-          Kết hợp điểm dự kiến kỳ này, học cải thiện tối đa trong quỹ 5% và{" "}
+          Kết hợp điểm dự kiến kỳ này, học cải thiện tối đa {maxRetakeCredits} TC trong quỹ 5% và{" "}
           <strong>{scenarios.futureCredits} TC còn lại</strong> (đã trừ kỳ này). Quy
           đổi thang 10 của DUT, không dùng mốc 3.85/4.0.
         </p>

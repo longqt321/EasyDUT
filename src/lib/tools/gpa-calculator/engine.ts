@@ -423,6 +423,7 @@ export function adviseRetakes(
   targetGpa4: number,
   programTotalCredits: number,
   assumedLetter: LetterGrade = "A",
+  options?: { maxCredits?: number; excludeNameContains?: string },
 ): RetakeAdviceResult {
   const summary = calculateGpaSummary(subjects, {
     programTotalCredits,
@@ -432,6 +433,7 @@ export function adviseRetakes(
     (s) => s.isProjected && s.included && s.credits > 0,
   ).length;
   const assumedScore4 = letterToScore4(assumedLetter);
+  const excludeTerm = options?.excludeNameContains?.trim().toLocaleLowerCase() ?? "";
   // Môn F học lại là bắt buộc: không ăn quỹ 5% cải thiện, nhưng vẫn tính vào tổng
   // số TC học lại để cảnh báo hạ bậc. Chỉ môn ĐÃ ĐẠT mới tiêu quỹ an toàn.
   const priorImprovementCredits = subjects.reduce(
@@ -455,6 +457,7 @@ export function adviseRetakes(
   const allCandidates: RetakeCandidate[] = [];
   for (const subject of subjects) {
     if (subject.isProjected || !subject.included || subject.credits <= 0) continue;
+    if (excludeTerm && subject.name.toLocaleLowerCase().includes(excludeTerm)) continue;
     const currentScore4 = letterToScore4(subject.letter);
     if (currentScore4 >= assumedScore4) continue;
 
@@ -507,7 +510,14 @@ export function adviseRetakes(
   }
 
   // Quy đổi trọng lượng tín chỉ sang bước 0.5 TC để giải 0/1 Knapsack chính xác bằng DP
-  const capacity = Math.floor(remainingSafeBudget * 2 + 1e-6);
+  const requestedCapacity =
+    options?.maxCredits !== undefined
+      ? Math.floor(options.maxCredits * 2 + 1e-6)
+      : Infinity;
+  const capacity = Math.min(
+    Math.floor(remainingSafeBudget * 2 + 1e-6),
+    requestedCapacity,
+  );
   const pool = allCandidates.filter(
     (c) =>
       // Môn đã đánh dấu học lại/F đã nằm trong retakeCredits → chi phí thêm vào quỹ = 0
@@ -695,6 +705,9 @@ export function computeGraduationScenarios(
   options?: {
     hasDisciplineWarning?: boolean;
     assumedRetakeLetter?: LetterGrade;
+    /** Giới hạn TC học lại cho kịch bản; mặc định 9 TC như trước */
+    maxRetakeCredits?: number;
+    excludeNameContains?: string;
   },
 ): GraduationScenarios {
   const programCredits = Math.max(1, programTotalCredits);
@@ -709,7 +722,10 @@ export function computeGraduationScenarios(
 
   // Lấy tổ hợp học cải thiện cho lợi ích lớn nhất: mục tiêu 4.0 không thể đạt
   // bằng học lại nên Knapsack sẽ chọn tổ hợp tăng điểm tối đa trong quỹ 5%.
-  const maxAdvice = adviseRetakes(subjects, 4.0, programCredits, assumedLetter);
+  const maxAdvice = adviseRetakes(subjects, 4.0, programCredits, assumedLetter, {
+    maxCredits: options?.maxRetakeCredits,
+    excludeNameContains: options?.excludeNameContains,
+  });
 
   const improvementGain = maxAdvice.recommended.reduce(
     (sum, r) =>

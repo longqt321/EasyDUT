@@ -220,4 +220,22 @@ describe("DUT GPA grading engine", () => {
     expect(scenario.warning).toContain("hạ 1 bậc");
     expect(scenario.rows[0].best.downgraded).toBe(true);
   });
+
+  it("giới hạn số tín đề xuất và loại môn theo tên", () => {
+    const subs: GpaSubject[] = [
+      { id: "1", name: "Tiếng Nhật 1", credits: 3, score10: 5, letter: "D+", included: true, isProjected: false },
+      { id: "2", name: "Toán rời rạc", credits: 3, score10: 5, letter: "D+", included: true, isProjected: false },
+      { id: "3", name: "Lập trình", credits: 3, score10: 5, letter: "D+", included: true, isProjected: false },
+      { id: "4", name: "Đã đạt", credits: 3, score10: 9, letter: "A", included: true, isProjected: false },
+    ];
+    const capped = adviseRetakes(subs, 4, 130, "A", { maxCredits: 2 });
+    expect(capped.recommendedCredits).toBeLessThanOrEqual(2);
+
+    const filtered = adviseRetakes(subs, 4, 130, "A", {
+      maxCredits: 9,
+      excludeNameContains: "tiếng nhật",
+    });
+    expect(filtered.allCandidates.map((c) => c.subject.name)).not.toContain("Tiếng Nhật 1");
+    expect(filtered.allCandidates).toHaveLength(2);
+  });
 });
