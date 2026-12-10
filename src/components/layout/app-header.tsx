@@ -6,18 +6,17 @@ import { useTheme } from "next-themes";
 import {
   Calendar,
   GraduationCap,
-  LayoutGrid,
+  ClipboardList,
   Moon,
   Sun,
-  Wrench,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/shared/cn";
 import { BackupDialog } from "./backup-dialog";
 
 const NAV_ITEMS = [
-  { href: "/", label: "Tổng quan", icon: LayoutGrid },
   { href: "/schedule-parser", label: "Thời khóa biểu", icon: Calendar },
+  { href: "/exam-schedule", label: "Lịch thi", icon: ClipboardList },
   { href: "/gpa-calculator", label: "Tính GPA", icon: GraduationCap },
 ] as const;
 
@@ -37,9 +36,6 @@ export function AppHeader() {
             href="/"
             className="flex items-center gap-2 font-bold tracking-tight text-foreground hover:opacity-90 transition"
           >
-            <span className="inline-flex size-8 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-xs">
-              <Wrench className="size-4" />
-            </span>
             <span className="text-base">Easy DUT</span>
           </Link>
 
@@ -49,10 +45,7 @@ export function AppHeader() {
           >
             {NAV_ITEMS.map((item) => {
               const Icon = item.icon;
-              const isActive =
-                item.href === "/"
-                  ? pathname === "/"
-                  : pathname.startsWith(item.href);
+              const isActive = pathname.startsWith(item.href);
               return (
                 <Link
                   key={item.href}
@@ -95,10 +88,7 @@ export function AppHeader() {
       >
         {NAV_ITEMS.map((item) => {
           const Icon = item.icon;
-          const isActive =
-            item.href === "/"
-              ? pathname === "/"
-              : pathname.startsWith(item.href);
+          const isActive = pathname.startsWith(item.href);
           return (
             <Link
               key={item.href}

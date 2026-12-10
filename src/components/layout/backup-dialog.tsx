@@ -1,6 +1,8 @@
 "use client";
 
 import { useRef, useState } from "react";
+import { format } from "date-fns";
+import { saveAs } from "file-saver";
 import { Download, Upload, Database, CheckCircle2, AlertCircle } from "lucide-react";
 import {
   Dialog,
@@ -29,13 +31,7 @@ export function BackupDialog() {
     const blob = new Blob([JSON.stringify(payload, null, 2)], {
       type: "application/json",
     });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    const dateStamp = new Date().toISOString().slice(0, 10);
-    a.href = url;
-    a.download = `easydut-backup-${dateStamp}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
+    saveAs(blob, `easydut-backup-${format(new Date(), "yyyy-MM-dd")}.json`);
     setStatus({
       type: "success",
       message: "Đã tải xuống file sao lưu dữ liệu Easy DUT.",

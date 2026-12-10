@@ -3,14 +3,11 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
-  BarChart3,
   Calendar,
   GraduationCap,
   Info,
-  ListChecks,
   Plus,
   Search,
-  Sparkles,
   Trash2,
 } from "lucide-react";
 import {
@@ -43,7 +40,6 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Alert } from "@/components/ui/alert";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   Select,
   SelectContent,
@@ -378,162 +374,83 @@ export default function GpaCalculatorPage() {
 
   return (
     <div className="mx-auto max-w-7xl px-4 py-6 md:py-8 space-y-6">
-      {/* Header */}
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight text-foreground">
+            GPA
+          </h1>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Dán hoặc quét bảng điểm, GPA tự tính theo thang điểm DUT.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <PasteGradesDialog onImport={handleImport} />
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={handleImportFromSchedule}
+          >
+            <Calendar className="size-3.5" />
+            Lấy môn từ TKB
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={handleLoadSample}
+          >
+            Dữ liệu mẫu
+          </Button>
+          <GradeScaleDialog />
+        </div>
+      </div>
+
       <Card>
-        <CardContent className="p-5 sm:p-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div>
-            <h1 className="text-xl sm:text-2xl font-bold text-foreground flex items-center gap-2.5">
-              <GraduationCap className="size-6 text-primary shrink-0" />
-              Tính Điểm GPA, Quỹ Hạ Bằng 5% &amp; Tư Vấn Học Cải Thiện (DUT)
-            </h1>
-            <p className="text-muted-foreground text-sm mt-1">
-              Quản lý chung cả môn đã có điểm &amp; môn đang học kỳ này — tự khử
-              trùng lặp nhiều ảnh, xét hạ bằng 5% và tối ưu môn cần cải thiện.
+        <CardContent className="grid grid-cols-2 gap-4 p-4 sm:grid-cols-3 sm:p-5">
+          <div className="col-span-2 sm:col-span-1">
+            <p className="text-sm text-muted-foreground">GPA (hệ 4)</p>
+            <p className="mt-1 text-4xl font-bold tabular-nums text-foreground">
+              {actualSummary.gpa4.toFixed(2)}
+            </p>
+            <p className="mt-1 text-sm text-muted-foreground">
+              <span className={actualSummary.isDowngraded ? "text-destructive" : "text-foreground"}>
+                {actualSummary.effectiveDegree}
+              </span>
+              {actualSummary.isDowngraded && ` (hạ từ ${actualSummary.classification})`}
+              {" · "}hệ 10: {actualSummary.gpa10.toFixed(2)}
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <PasteGradesDialog onImport={handleImport} />
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={handleImportFromSchedule}
-            >
-              <Calendar className="size-3.5" />
-              Lấy môn từ TKB
-            </Button>
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              onClick={handleLoadSample}
-            >
-              <Sparkles className="size-3.5" />
-              Dữ liệu mẫu
-            </Button>
-            <GradeScaleDialog />
+          <div>
+            <p className="text-sm text-muted-foreground">Dự kiến (+kỳ này)</p>
+            <p className="mt-1 text-2xl font-semibold tabular-nums text-foreground">
+              {projectedCount > 0 ? projectedSummary.gpa4.toFixed(2) : "—"}
+              {projectedCount > 0 && deltaGpa !== 0 && (
+                <span
+                  className={`ml-1.5 text-sm ${deltaGpa > 0 ? "text-emerald-600 dark:text-emerald-400" : "text-destructive"}`}
+                >
+                  {deltaGpa > 0 ? `+${deltaGpa.toFixed(2)}` : deltaGpa.toFixed(2)}
+                </span>
+              )}
+            </p>
+            <p className="mt-1 text-sm text-muted-foreground">
+              {projectedCount > 0 ? `${projectedCount} môn kỳ này` : "Chưa có môn kỳ này"}
+            </p>
+          </div>
+          <div>
+            <p className="text-sm text-muted-foreground">Tín chỉ tích lũy</p>
+            <p className="mt-1 text-2xl font-semibold tabular-nums text-foreground">
+              {projectedSummary.passedCountedCredits}
+              <span className="text-base font-normal text-muted-foreground">
+                /{programTotalCredits}
+              </span>
+            </p>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Còn {projectedSummary.remainingCredits} TC ({projectedSummary.progressPercent}%)
+            </p>
           </div>
         </CardContent>
       </Card>
-
-      {/* Bento Summary (Actual + Projected side-by-side) + Program / 5% Downgrade Predictor */}
-      <div className="grid gap-4 lg:grid-cols-12">
-        <div className="lg:col-span-6 grid gap-4 sm:grid-cols-3">
-          <Card className="border-primary/25 bg-linear-to-br from-primary/10 via-card to-card">
-            <CardContent className="p-5 flex flex-col justify-between h-full">
-              <span className="text-xs font-semibold uppercase text-primary">
-                GPA Thực tế (Hệ 4)
-              </span>
-              <div className="mt-3 space-y-1.5">
-                <p className="text-4xl font-bold tracking-tight tabular-nums text-foreground">
-                  {actualSummary.gpa4.toFixed(2)}
-                </p>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <Badge
-                    variant={
-                      actualSummary.isDowngraded ? "destructive" : "default"
-                    }
-                  >
-                    {actualSummary.effectiveDegree}
-                  </Badge>
-                  {actualSummary.isDowngraded && (
-                    <span className="text-[11px] text-rose-600 dark:text-rose-400 font-medium">
-                      (hạ từ {actualSummary.classification})
-                    </span>
-                  )}
-                </div>
-                <p className="text-[11px] text-muted-foreground">
-                  TB hệ 10: {actualSummary.gpa10.toFixed(2)} ({actualSummary.countedCredits} TC)
-                </p>
-              </div>
-            </CardContent>
-          </Card>
-
-          <Card className={projectedCount > 0 ? "border-emerald-500/30 bg-emerald-500/5" : ""}>
-            <CardContent className="p-5 flex flex-col justify-between h-full">
-              <span className="text-xs font-semibold uppercase text-emerald-700 dark:text-emerald-400">
-                GPA Dự kiến (+kỳ này)
-              </span>
-              <div className="mt-3 space-y-1.5">
-                <div className="flex items-baseline gap-1.5">
-                  <p className="text-4xl font-bold tracking-tight tabular-nums text-foreground">
-                    {projectedSummary.gpa4.toFixed(2)}
-                  </p>
-                  {projectedCount > 0 && deltaGpa !== 0 && (
-                    <span
-                      className={`text-xs font-bold tabular-nums ${
-                        deltaGpa > 0
-                          ? "text-emerald-600 dark:text-emerald-400"
-                          : "text-rose-600 dark:text-rose-400"
-                      }`}
-                    >
-                      {deltaGpa > 0 ? `+${deltaGpa.toFixed(2)}` : deltaGpa.toFixed(2)}
-                    </span>
-                  )}
-                </div>
-                <Badge
-                  variant={
-                    projectedSummary.isDowngraded ? "destructive" : "success"
-                  }
-                >
-                  {projectedSummary.effectiveDegree}
-                </Badge>
-                <p className="text-[11px] text-muted-foreground">
-                  {projectedCount > 0
-                    ? `Gộp thêm ${projectedCount} môn kỳ này`
-                    : "Chưa có môn kỳ này"}
-                </p>
-              </div>
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardContent className="p-5 flex flex-col justify-between h-full">
-              <span className="text-xs font-semibold uppercase text-muted-foreground">
-                Tiến độ CTĐT
-              </span>
-              <div className="mt-3">
-                <p className="text-4xl font-bold tracking-tight tabular-nums text-foreground">
-                  {projectedSummary.passedCountedCredits}
-                  <span className="text-base font-normal text-muted-foreground">
-                    /{programTotalCredits}
-                  </span>
-                </p>
-                <p className="text-xs text-muted-foreground mt-2">
-                  Còn {projectedSummary.remainingCredits} TC (
-                  {projectedSummary.progressPercent}%)
-                </p>
-                {projectedCount > 0 && (
-                  <p className="text-[11px] text-muted-foreground mt-0.5">
-                    Đã qua: {actualSummary.passedCountedCredits} TC
-                  </p>
-                )}
-              </div>
-            </CardContent>
-          </Card>
-        </div>
-
-        <div className="lg:col-span-6">
-          <TargetPredictorCard
-            summary={projectedSummary}
-            programTotalCredits={programTotalCredits}
-            hasDisciplineWarning={hasDisciplineWarning}
-            targetGpa={targetGpa}
-            onChangeProgramCredits={(val) => {
-              setProgramTotalCredits(val);
-              persist({ programTotalCredits: val });
-            }}
-            onChangeDiscipline={(val) => {
-              setHasDisciplineWarning(val);
-              persist({ hasDisciplineWarning: val });
-            }}
-            onChangeTarget={(val) => {
-              setTargetGpa(val);
-              persist({ targetGpa: val });
-            }}
-          />
-        </div>
-      </div>
 
       {/* Notices */}
       {importNotice && (
@@ -558,30 +475,11 @@ export default function GpaCalculatorPage() {
         </Alert>
       )}
 
-      {/* Clean 3-Tab Workspace */}
-      <Tabs defaultValue="grades" className="space-y-4">
-        <TabsList className="flex-wrap h-auto">
-          <TabsTrigger value="grades">
-            <ListChecks className="size-4" />
-            Bảng điểm ({subjects.length})
-            {projectedCount > 0 && (
-              <Badge variant="default" className="ml-0.5">
-                +{projectedCount} kỳ này
-              </Badge>
-            )}
-          </TabsTrigger>
-          <TabsTrigger value="advisor">
-            <Sparkles className="size-4" />
-            Tư vấn học cải thiện
-          </TabsTrigger>
-          <TabsTrigger value="analytics">
-            <BarChart3 className="size-4" />
-            Phân tích &amp; Biểu đồ
-          </TabsTrigger>
-        </TabsList>
-
-        {/* Tab 1: Unified Multi-Image Scan + Manual Add + Unified Grade Table */}
-        <TabsContent value="grades" className="space-y-4">
+      <details open={subjects.length === 0} className="group">
+        <summary className="cursor-pointer text-sm font-medium text-foreground">
+          Quét ảnh bảng điểm
+        </summary>
+        <div className="mt-3">
           <Card>
             <CardContent className="p-5 sm:p-6">
               <DocumentImportZone
@@ -594,6 +492,14 @@ export default function GpaCalculatorPage() {
               />
             </CardContent>
           </Card>
+        </div>
+      </details>
+
+      <details className="group">
+        <summary className="cursor-pointer text-sm font-medium text-foreground">
+          Thêm học phần thủ công
+        </summary>
+        <div className="mt-3">
 
           <Card>
             <CardHeader className="pb-3">
@@ -712,6 +618,9 @@ export default function GpaCalculatorPage() {
               </form>
             </CardContent>
           </Card>
+
+        </div>
+      </details>
 
           <Card>
             <CardContent className="p-5 sm:p-6 space-y-4">
@@ -834,27 +743,43 @@ export default function GpaCalculatorPage() {
               )}
             </CardContent>
           </Card>
-        </TabsContent>
 
-        {/* Tab 2: 0/1 Knapsack Retake Advisor (incorporating current-semester data) */}
-        <TabsContent value="advisor">
+      <details className="group">
+        <summary className="cursor-pointer text-sm font-medium text-foreground">
+          Nâng cao: mục tiêu, học cải thiện, biểu đồ
+        </summary>
+        <div className="mt-3 space-y-4">
+          <TargetPredictorCard
+            summary={projectedSummary}
+            programTotalCredits={programTotalCredits}
+            hasDisciplineWarning={hasDisciplineWarning}
+            targetGpa={targetGpa}
+            onChangeProgramCredits={(val) => {
+              setProgramTotalCredits(val);
+              persist({ programTotalCredits: val });
+            }}
+            onChangeDiscipline={(val) => {
+              setHasDisciplineWarning(val);
+              persist({ hasDisciplineWarning: val });
+            }}
+            onChangeTarget={(val) => {
+              setTargetGpa(val);
+              persist({ targetGpa: val });
+            }}
+          />
           <RetakeAdvisorPanel
             subjects={subjects}
             targetGpa={targetGpa}
             programTotalCredits={programTotalCredits}
             hasDisciplineWarning={hasDisciplineWarning}
           />
-        </TabsContent>
-
-        {/* Tab 3: Analytics & Radar */}
-        <TabsContent value="analytics">
           <AnalyticsPanel
             subjects={subjects}
             summary={projectedSummary}
             programTotalCredits={programTotalCredits}
           />
-        </TabsContent>
-      </Tabs>
+        </div>
+      </details>
     </div>
   );
 }

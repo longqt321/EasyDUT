@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { useDropzone } from "react-dropzone";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -46,6 +47,16 @@ const ACCEPTED_TYPES = [
   "application/pdf",
 ];
 
+const UNSUPPORTED_MESSAGE =
+  "Định dạng chưa hỗ trợ. Vui lòng chọn ảnh (PNG, JPG, WebP) hoặc file PDF.";
+
+const DROPZONE_ACCEPT = {
+  "image/png": [],
+  "image/jpeg": [],
+  "image/webp": [],
+  "application/pdf": [".pdf"],
+};
+
 function isSupportedFile(file: File | Blob): boolean {
   const mime = file.type.toLowerCase();
   const name = "name" in file ? file.name.toLowerCase() : "";
@@ -64,8 +75,6 @@ export function DocumentImportZone({
   compact = false,
   className,
 }: DocumentImportZoneProps) {
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const [dragging, setDragging] = useState(false);
   const [processing, setProcessing] = useState(false);
   const [progress, setProgress] = useState<OcrProgress | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
@@ -86,9 +95,7 @@ export function DocumentImportZone({
     async (files: (File | Blob)[], customLabel?: string) => {
       const validFiles = files.filter(isSupportedFile);
       if (validFiles.length === 0) {
-        setError(
-          "Định dạng chưa hỗ trợ. Vui lòng chọn ảnh (PNG, JPG, WebP) hoặc file PDF.",
-        );
+        setError(UNSUPPORTED_MESSAGE);
         return;
       }
 
@@ -191,15 +198,15 @@ export function DocumentImportZone({
     return () => window.removeEventListener("paste", onPaste);
   }, [listenGlobalPaste, processFiles, processing]);
 
-  const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    setDragging(false);
-    if (processing) return;
-    const dropped = Array.from(e.dataTransfer.files ?? []);
-    if (dropped.length > 0) {
-      void processFiles(dropped);
-    }
-  };
+  const { getRootProps, getInputProps, isDragActive, open } = useDropzone({
+    onDrop: (files) => void processFiles(files),
+    onDropRejected: () => setError(UNSUPPORTED_MESSAGE),
+    accept: DROPZONE_ACCEPT,
+    multiple,
+    disabled: processing,
+    noClick: true,
+    noKeyboard: true,
+  });
 
   const handleReset = () => {
     if (previewUrl) URL.revokeObjectURL(previewUrl);
@@ -214,32 +221,16 @@ export function DocumentImportZone({
   return (
     <div className={cn("space-y-2.5", className)}>
       <div
-        onDragOver={(e) => {
-          e.preventDefault();
-          if (!processing) setDragging(true);
-        }}
-        onDragLeave={() => setDragging(false)}
-        onDrop={handleDrop}
+        {...getRootProps()}
         className={cn(
           "relative rounded-xl border-2 border-dashed transition-colors",
           compact ? "p-3" : "p-4",
-          dragging
+          isDragActive
             ? "border-primary bg-primary/5"
             : "border-border bg-muted/30 hover:border-primary/40",
         )}
       >
-        <input
-          ref={fileInputRef}
-          type="file"
-          multiple={multiple}
-          accept="image/png,image/jpeg,image/webp,application/pdf,.pdf"
-          className="hidden"
-          onChange={(e) => {
-            const selected = Array.from(e.target.files ?? []);
-            if (selected.length > 0) void processFiles(selected);
-            e.target.value = "";
-          }}
-        />
+        <input {...getInputProps()} />
 
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-start gap-3">
@@ -286,7 +277,7 @@ export function DocumentImportZone({
               variant="outline"
               size="sm"
               disabled={processing}
-              onClick={() => fileInputRef.current?.click()}
+              onClick={open}
             >
               <Upload className="size-3.5" />
               {multiple ? "Chọn nhiều Ảnh / PDF" : "Chọn Ảnh / PDF"}

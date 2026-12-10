@@ -6,9 +6,7 @@ import {
   Calendar,
   FileText,
   Filter,
-  Sparkles,
   Trash2,
-  Zap,
 } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -47,6 +45,7 @@ import {
 import { ScheduleGrid } from "./_components/schedule-grid";
 import { ScheduleMobileAgenda } from "./_components/schedule-mobile-agenda";
 import { ScheduleTable } from "./_components/schedule-table";
+import { ScheduleExport } from "./_components/schedule-export";
 import { ScheduleHelpDialog } from "./_components/help-dialog";
 import { DocumentImportZone } from "@/components/shared/document-import-zone";
 
@@ -61,6 +60,7 @@ export default function ScheduleParserPage() {
   const [courses, setCourses] = useState<Course[]>([]);
   const [warnings, setWarnings] = useState<ParseWarning[]>([]);
   const [selectedWeek, setSelectedWeek] = useState<string>("all");
+  const [editing, setEditing] = useState(false);
 
   // Load saved schedule from localStorage on mount & backup restore
   useEffect(() => {
@@ -85,6 +85,7 @@ export default function ScheduleParserPage() {
     setWarnings(result.warnings);
     setSelectedWeek("all");
     if (result.courses.length > 0) {
+      setEditing(false);
       writeStorage<StoredSchedule>(STORAGE_KEYS.schedule, {
         rawText: text,
         courses: result.courses,
@@ -124,6 +125,8 @@ export default function ScheduleParserPage() {
     [courses, weekNumber],
   );
 
+  const showInput = editing || courses.length === 0;
+
   const totalCredits = useMemo(
     () => courses.reduce((sum, c) => sum + c.credits, 0),
     [courses],
@@ -131,124 +134,100 @@ export default function ScheduleParserPage() {
 
   return (
     <div className="mx-auto max-w-7xl px-4 py-6 md:py-8 space-y-6">
-      {/* Header Bento Card */}
-      <Card>
-        <CardContent className="p-5 sm:p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div>
-            <h1 className="text-xl sm:text-2xl font-bold text-foreground flex items-center gap-2.5">
-              <Calendar className="size-6 text-primary shrink-0" />
-              Trình Parse &amp; Thời Khóa Biểu Tự Động
-            </h1>
-            <p className="text-muted-foreground text-sm mt-1">
-              Dán bảng kết quả ĐKHP DUT để tạo TKB theo tuần, xem khung giờ
-              chuẩn và phát hiện trùng tiết ngay lập tức.
-            </p>
-          </div>
-
-          <div className="grid grid-cols-3 gap-2.5 sm:gap-3 shrink-0">
-            <div className="rounded-xl border border-primary/20 bg-primary/5 px-3.5 py-2 text-center">
-              <span className="block text-[11px] font-semibold text-primary uppercase">
-                Số môn
-              </span>
-              <span className="text-lg font-bold text-foreground">
-                {courses.length}
-              </span>
-            </div>
-            <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/5 px-3.5 py-2 text-center">
-              <span className="block text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 uppercase">
-                Tín chỉ
-              </span>
-              <span className="text-lg font-bold text-foreground">
-                {totalCredits}
-              </span>
-            </div>
-            <div
-              className={`rounded-xl border px-3.5 py-2 text-center ${
-                conflicts.length > 0
-                  ? "border-rose-500/30 bg-rose-500/10"
-                  : "border-border bg-muted/50"
-              }`}
-            >
-              <span
-                className={`block text-[11px] font-semibold uppercase ${
-                  conflicts.length > 0
-                    ? "text-rose-600 dark:text-rose-400"
-                    : "text-muted-foreground"
-                }`}
-              >
-                Trùng lịch
-              </span>
-              <span className="text-lg font-bold text-foreground">
-                {conflicts.length}
-              </span>
-            </div>
-          </div>
-        </CardContent>
-      </Card>
-
-      {/* Input Card */}
-      <Card>
-        <CardContent className="p-5 sm:p-6 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <label
-              htmlFor="schedule-raw-input"
-              className="flex items-center gap-2 text-sm font-semibold text-foreground"
-            >
-              <FileText className="size-4 text-primary" />
-              Dán dữ liệu từ trang ĐKHP
-            </label>
-            <div className="flex flex-wrap items-center gap-2">
-              <Button
-                type="button"
-                variant="secondary"
-                size="sm"
-                onClick={handleLoadSample}
-              >
-                <Sparkles className="size-3.5" />
-                Dùng dữ liệu mẫu
-              </Button>
-              <ScheduleHelpDialog />
-            </div>
-          </div>
-
-          <DocumentImportZone
-            mode="schedule"
-            onExtracted={(res) => {
-              setRawText(res.tsv);
-              runParse(res.tsv);
-            }}
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight text-foreground">
+            Thời khóa biểu
+          </h1>
+          <p className="mt-1 text-sm text-muted-foreground">
+            {courses.length > 0
+              ? `${courses.length} môn · ${totalCredits} tín chỉ${
+                  conflicts.length > 0 ? ` · ${conflicts.length} cặp trùng lịch` : ""
+                }`
+              : "Dán bảng kết quả ĐKHP để tạo thời khóa biểu theo tuần."}
+          </p>
+        </div>
+        {courses.length > 0 && (
+          <ScheduleExport
+            visibleCourses={visibleCourses}
+            allCourses={courses}
+            conflicts={conflicts}
           />
+        )}
+      </div>
 
-          <Textarea
-            id="schedule-raw-input"
-            rows={5}
-            value={rawText}
-            onChange={(e) => setRawText(e.target.value)}
-            placeholder={SCHEDULE_SAMPLE_DATA}
-            className="font-mono text-xs resize-y"
-          />
+      {courses.length > 0 && !showInput && (
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          onClick={() => setEditing(true)}
+        >
+          <FileText className="size-3.5" />
+          Dán lại dữ liệu
+        </Button>
+      )}
 
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <Button type="button" size="lg" onClick={handleParse}>
-              <Zap className="size-4" />
-              Xử lý &amp; Tạo Thời Khóa Biểu
-            </Button>
-
-            {(rawText || courses.length > 0) && (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={handleClear}
-                className="text-rose-600 hover:text-rose-700 dark:text-rose-400"
+      {showInput && (
+        <Card>
+          <CardContent className="space-y-4 p-4 sm:p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label
+                htmlFor="schedule-raw-input"
+                className="text-sm font-semibold text-foreground"
               >
-                <Trash2 className="size-3.5" />
-                Xóa dữ liệu
+                Dán dữ liệu từ trang ĐKHP
+              </label>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={handleLoadSample}
+                >
+                  Dùng dữ liệu mẫu
+                </Button>
+                <ScheduleHelpDialog />
+              </div>
+            </div>
+
+            <DocumentImportZone
+              mode="schedule"
+              onExtracted={(res) => {
+                setRawText(res.tsv);
+                runParse(res.tsv);
+              }}
+            />
+
+            <Textarea
+              id="schedule-raw-input"
+              rows={5}
+              value={rawText}
+              onChange={(e) => setRawText(e.target.value)}
+              placeholder={SCHEDULE_SAMPLE_DATA}
+              className="resize-y font-mono text-xs"
+            />
+
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <Button type="button" onClick={handleParse}>
+                Tạo thời khóa biểu
               </Button>
-            )}
-          </div>
-        </CardContent>
-      </Card>
+              {(rawText || courses.length > 0) && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={handleClear}
+                  className="text-destructive"
+                >
+                  <Trash2 className="size-3.5" />
+                  Xóa dữ liệu
+                </Button>
+              )}
+            </div>
+          </CardContent>
+        </Card>
+      )}
 
       {/* Parser Warnings */}
       {warnings.length > 0 && (
@@ -295,11 +274,11 @@ export default function ScheduleParserPage() {
           <TabsList>
             <TabsTrigger value="grid">
               <Calendar className="size-4" />
-              Lịch Thời Khóa Biểu
+              Lịch tuần
             </TabsTrigger>
             <TabsTrigger value="table">
               <FileText className="size-4" />
-              Danh Sách Môn Học
+              Danh sách môn
               <Badge variant="default" className="ml-0.5">
                 {visibleCourses.length}
               </Badge>

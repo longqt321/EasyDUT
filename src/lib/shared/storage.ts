@@ -1,19 +1,29 @@
+import { z } from "zod";
+import { storedExamsSchema } from "@/lib/tools/exam-schedule/exams";
+
 export const STORAGE_KEYS = {
   schedule: "easydut:schedule:v1",
   gpa: "easydut:gpa:v1",
+  exams: "easydut:exams:v1",
 } as const;
 
 export const STORAGE_CHANGE_EVENT = "easydut:storage-changed";
 
-export interface BackupPayload {
-  app: "easy-dut";
-  version: 1;
-  exportedAt: string;
-  data: {
-    schedule: unknown | null;
-    gpa: unknown | null;
-  };
-}
+const scheduleSchema = z.looseObject({ courses: z.array(z.unknown()) });
+const gpaSchema = z.looseObject({ subjects: z.array(z.unknown()) });
+
+const backupSchema = z.object({
+  app: z.literal("easy-dut"),
+  version: z.literal(1),
+  exportedAt: z.string(),
+  data: z.object({
+    schedule: scheduleSchema.nullish(),
+    gpa: gpaSchema.nullish(),
+    exams: storedExamsSchema.nullish(),
+  }),
+});
+
+export type BackupPayload = z.infer<typeof backupSchema>;
 
 function isBrowser(): boolean {
   return typeof window !== "undefined" && typeof window.localStorage !== "undefined";
@@ -57,8 +67,9 @@ export function createBackupPayload(): BackupPayload {
     version: 1,
     exportedAt: new Date().toISOString(),
     data: {
-      schedule: readStorage<unknown | null>(STORAGE_KEYS.schedule, null),
-      gpa: readStorage<unknown | null>(STORAGE_KEYS.gpa, null),
+      schedule: readStorage<BackupPayload["data"]["schedule"]>(STORAGE_KEYS.schedule, null),
+      gpa: readStorage<BackupPayload["data"]["gpa"]>(STORAGE_KEYS.gpa, null),
+      exams: readStorage<BackupPayload["data"]["exams"]>(STORAGE_KEYS.exams, null),
     },
   };
 }
@@ -69,14 +80,15 @@ export function restoreBackupPayload(rawJson: string): {
   error?: string;
 } {
   try {
-    const parsed = JSON.parse(rawJson) as Partial<BackupPayload>;
-    if (parsed.app !== "easy-dut" || !parsed.data || typeof parsed.data !== "object") {
+    const result = backupSchema.safeParse(JSON.parse(rawJson));
+    if (!result.success) {
       return {
         ok: false,
         restored: [],
         error: "File không đúng định dạng sao lưu của Easy DUT.",
       };
     }
+    const parsed = result.data;
 
     const restored: string[] = [];
     if (parsed.data.schedule !== undefined && parsed.data.schedule !== null) {
@@ -86,6 +98,11 @@ export function restoreBackupPayload(rawJson: string): {
     if (parsed.data.gpa !== undefined && parsed.data.gpa !== null) {
       writeStorage(STORAGE_KEYS.gpa, parsed.data.gpa);
       restored.push("Bảng điểm GPA");
+    }
+
+    if (parsed.data.exams !== undefined && parsed.data.exams !== null) {
+      writeStorage(STORAGE_KEYS.exams, parsed.data.exams);
+      restored.push("Lịch thi");
     }
 
     if (restored.length === 0) {

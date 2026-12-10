@@ -58,6 +58,28 @@ function repairWeeksCell(cell: string): string {
   return cell;
 }
 
+const OCR_DIGITS = (s: string) => s.replace(/[Oo]/g, "0").replace(/[Il]/g, "1");
+
+/**
+ * Chuẩn hóa ô "Lịch thi cuối kỳ" sau OCR:
+ * "Ngay: 1O/12/2026, Phong: C1.203, Gio: 7h00, Xuat: 2C1" → chuẩn có dấu, số đúng.
+ */
+function repairExamCell(cell: string): string {
+  return cell
+    .replace(/\bNg[^\s:;]{1,3}y\s*[:;]/gi, "Ngày:")
+    .replace(/\bPh[^\s:;]{1,3}ng\s*[:;]/gi, "Phòng:")
+    .replace(/\bGi[^\s:;]{1,2}\s*[:;]/gi, "Giờ:")
+    .replace(/\bXu[^\s:;]{1,3}t\s*[:;]/gi, "Xuất:")
+    .replace(
+      /(Ngày:\s*)([\dOoIl]{1,2})\s*[/.]\s*([\dOoIl]{1,2})\s*[/.]\s*([\dOoIl]{4})/g,
+      (_, p, d, m, y) => `${p}${OCR_DIGITS(d)}/${OCR_DIGITS(m)}/${OCR_DIGITS(y)}`,
+    )
+    .replace(
+      /(Giờ:\s*)([\dOoIl]{1,2})\s*[hH:]\s*([\dOoIl]{2})/g,
+      (_, p, h, mi) => `${p}${OCR_DIGITS(h)}h${OCR_DIGITS(mi)}`,
+    );
+}
+
 /**
  * Hậu xử lý TSV đầu ra từ OCR/PDF theo ngữ cảnh DUT (TKB hoặc Bảng điểm).
  */
@@ -84,7 +106,9 @@ export function postProcessDutTsv(tsv: string, mode: DocumentMode): string {
           cell = cell.slice(0, -1);
         }
 
-        if (mode === "schedule") {
+        if (mode === "exam") {
+          cell = repairExamCell(repairDutCourseCode(cell));
+        } else if (mode === "schedule") {
           const glued = cell.match(
             /^([0-9OoIl]{5,9}[.,][0-9OoIl]{2,4}[.,][0-9OoIl]{2}[.,][0-9OoIl]{2})([^\s\t0-9.].+)$/,
           );
@@ -106,7 +130,16 @@ export function postProcessDutTsv(tsv: string, mode: DocumentMode): string {
       }
 
       // Bước 2: Sửa lỗi chính tả tiếng Việt theo cột (Column-Aware)
-      if (mode === "schedule") {
+      if (mode === "exam") {
+        const codeIdx = normalizedCells.findIndex((c) =>
+          /^\d{5,9}(?:\.[A-Za-z0-9]{1,6}){2,4}$/.test(c),
+        );
+        if (codeIdx !== -1 && normalizedCells[codeIdx + 1]) {
+          normalizedCells[codeIdx + 1] = correctVietnameseCourseName(
+            normalizedCells[codeIdx + 1],
+          );
+        }
+      } else if (mode === "schedule") {
         const codeIdx = normalizedCells.findIndex((c) =>
           /^\d{5,9}(?:\.[A-Za-z0-9]{1,6}){2,4}$/.test(c),
         );

@@ -1,4 +1,4 @@
-export type DocumentMode = "schedule" | "grades";
+export type DocumentMode = "schedule" | "grades" | "exam";
 
 export interface OcrProgress {
   stage: string;
